@@ -32,162 +32,164 @@ import { findConflictingEvents } from '../../core/utils/recurrence.utils';
       (close)="onNativeClose()"
       (click)="onBackdropClick($event)"
     >
-      <form class="dialog-body" (ngSubmit)="save()">
+      <form class="dialog-body dialog-form" (ngSubmit)="save()">
         <div class="dialog-heading">
           <h2 id="event-dialog-title">{{ draftId() ? 'Edit event' : 'New event' }}</h2>
           <button class="icon-button" type="button" aria-label="Close" (click)="close()">×</button>
         </div>
 
-        <label class="form-field">
-          Title
-          <input
-            type="text"
-            name="eventTitle"
-            maxlength="80"
-            placeholder="Team sync, dentist, flight…"
-            required
-            [ngModel]="title()"
-            (ngModelChange)="title.set($event)"
-          />
-        </label>
-
-        <div class="form-row">
+        <div class="dialog-scroll">
           <label class="form-field">
-            Date
+            Title
             <input
-              type="date"
-              name="eventDate"
+              type="text"
+              name="eventTitle"
+              maxlength="80"
+              placeholder="Team sync, dentist, flight…"
               required
-              [ngModel]="date()"
-              (ngModelChange)="onDateChange($event)"
+              [ngModel]="title()"
+              (ngModelChange)="title.set($event)"
             />
           </label>
-          <label class="form-field">
-            Calendar
-            <select
-              name="eventCategory"
-              required
-              [ngModel]="categoryId()"
-              (ngModelChange)="categoryId.set($event)"
-            >
-              @for (category of store.categories(); track category.id) {
-                @if (category.id !== 'holiday') {
-                  <option [value]="category.id">{{ category.name }}</option>
-                }
-              }
-            </select>
-          </label>
-        </div>
 
-        <label class="all-day-toggle">
-          <input
-            type="checkbox"
-            name="allDay"
-            [ngModel]="allDay()"
-            (ngModelChange)="allDay.set($event)"
-          />
-          <span>All day</span>
-        </label>
-
-        @if (!allDay()) {
           <div class="form-row">
             <label class="form-field">
-              Starts
+              Date
               <input
-                type="time"
-                name="eventStart"
+                type="date"
+                name="eventDate"
                 required
-                [ngModel]="start()"
-                (ngModelChange)="start.set($event)"
+                [ngModel]="date()"
+                (ngModelChange)="onDateChange($event)"
               />
             </label>
             <label class="form-field">
-              Duration
+              Calendar
               <select
-                name="eventDuration"
-                [ngModel]="durationChoice()"
-                (ngModelChange)="durationChoice.set($event)"
+                name="eventCategory"
+                required
+                [ngModel]="categoryId()"
+                (ngModelChange)="categoryId.set($event)"
               >
-                @for (duration of durationOptions; track duration) {
-                  <option [value]="'' + duration">{{ durationLabel(duration) }}</option>
+                @for (category of store.categories(); track category.id) {
+                  @if (category.id !== 'holiday') {
+                    <option [value]="category.id">{{ category.name }}</option>
+                  }
                 }
-                <option value="custom">Custom…</option>
               </select>
             </label>
           </div>
 
-          @if (durationChoice() === 'custom') {
-            <label class="form-field">
-              Duration in minutes
-              <input
-                type="number"
-                name="customDuration"
-                min="1"
-                max="1440"
-                inputmode="numeric"
-                placeholder="45"
-                required
-                [ngModel]="customDuration()"
-                (ngModelChange)="customDuration.set($event)"
-              />
-            </label>
-          }
-        }
-
-        <div class="form-row" [class.single-col]="repeat() === 'none'">
-          <label class="form-field">
-            Repeat
-            <select
-              name="eventRepeat"
-              [ngModel]="repeat()"
-              (ngModelChange)="repeat.set($event)"
-            >
-              <option value="none">Does not repeat</option>
-              <option value="daily">Every day</option>
-              <option value="weekly">Every week</option>
-              <option value="monthly">Every month</option>
-              <option value="yearly">Every year</option>
-            </select>
+          <label class="all-day-toggle">
+            <input
+              type="checkbox"
+              name="allDay"
+              [ngModel]="allDay()"
+              (ngModelChange)="allDay.set($event)"
+            />
+            <span>All day</span>
           </label>
 
-          @if (repeat() !== 'none') {
+          @if (!allDay()) {
+            <div class="form-row">
+              <label class="form-field">
+                Starts
+                <input
+                  type="time"
+                  name="eventStart"
+                  required
+                  [ngModel]="start()"
+                  (ngModelChange)="start.set($event)"
+                />
+              </label>
+              <label class="form-field">
+                Duration
+                <select
+                  name="eventDuration"
+                  [ngModel]="durationChoice()"
+                  (ngModelChange)="durationChoice.set($event)"
+                >
+                  @for (duration of durationOptions; track duration) {
+                    <option [value]="'' + duration">{{ durationLabel(duration) }}</option>
+                  }
+                  <option value="custom">Custom…</option>
+                </select>
+              </label>
+            </div>
+
+            @if (durationChoice() === 'custom') {
+              <label class="form-field">
+                Duration in minutes
+                <input
+                  type="number"
+                  name="customDuration"
+                  min="1"
+                  max="1440"
+                  inputmode="numeric"
+                  placeholder="45"
+                  required
+                  [ngModel]="customDuration()"
+                  (ngModelChange)="customDuration.set($event)"
+                />
+              </label>
+            }
+          }
+
+          <div class="form-row" [class.single-col]="repeat() === 'none'">
             <label class="form-field">
-              Repeat until (optional)
-              <input
-                type="date"
-                name="repeatUntil"
-                [min]="date()"
-                [ngModel]="repeatUntil()"
-                (ngModelChange)="repeatUntil.set($event)"
-              />
+              Repeat
+              <select
+                name="eventRepeat"
+                [ngModel]="repeat()"
+                (ngModelChange)="repeat.set($event)"
+              >
+                <option value="none">Does not repeat</option>
+                <option value="daily">Every day</option>
+                <option value="weekly">Every week</option>
+                <option value="monthly">Every month</option>
+                <option value="yearly">Every year</option>
+              </select>
             </label>
+
+            @if (repeat() !== 'none') {
+              <label class="form-field">
+                Repeat until (optional)
+                <input
+                  type="date"
+                  name="repeatUntil"
+                  [min]="date()"
+                  [ngModel]="repeatUntil()"
+                  (ngModelChange)="repeatUntil.set($event)"
+                />
+              </label>
+            }
+          </div>
+
+          <label class="form-field">
+            Notes
+            <textarea
+              name="eventNotes"
+              maxlength="500"
+              rows="2"
+              placeholder="Location, link, or reminder"
+              [ngModel]="notes()"
+              (ngModelChange)="notes.set($event)"
+            ></textarea>
+          </label>
+
+          @if (conflicts().length) {
+            <div class="conflict-warning" role="status">
+              <strong>Schedule conflict</strong>
+              <span>
+                Overlaps with {{ conflictSummary() }}. You can still save it.
+              </span>
+            </div>
+          }
+
+          @if (formError()) {
+            <p class="form-error" role="alert">{{ formError() }}</p>
           }
         </div>
-
-        <label class="form-field">
-          Notes
-          <textarea
-            name="eventNotes"
-            maxlength="500"
-            rows="2"
-            placeholder="Location, link, or reminder"
-            [ngModel]="notes()"
-            (ngModelChange)="notes.set($event)"
-          ></textarea>
-        </label>
-
-        @if (conflicts().length) {
-          <div class="conflict-warning" role="status">
-            <strong>Schedule conflict</strong>
-            <span>
-              Overlaps with {{ conflictSummary() }}. You can still save it.
-            </span>
-          </div>
-        }
-
-        @if (formError()) {
-          <p class="form-error" role="alert">{{ formError() }}</p>
-        }
 
         <div class="dialog-actions">
           @if (draftId()) {
