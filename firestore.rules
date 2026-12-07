@@ -1,0 +1,323 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — Plano (Calendar & Vacation Planner)
+// ===============================================================
+//
+// All user data is strictly private and scoped under /users/{userId}.
+// No parent /users/{userId} profile document is required or exposed.
+// Every unmatched path is denied by default.
+//
+// 1. Document: /users/{userId}/settings/{settingId}
+//    Document ID: 'app' (all other document IDs are denied)
+//    Access: Owner-only (request.auth.uid == userId)
+//    Fields:
+//      - vacationYear: int (required, 2020..2100) - active vacation planning year
+//      - allowancesByYear: map (required, size <= 30) - per-year vacation/closure allowances
+//      - categories: list (required, size 1..30) - user calendar categories
+//      - hiddenCategoryIds: list (required, size 0..30) - hidden category IDs
+//      - theme: string (required, enum: 'dark' | 'light' | 'system') - UI theme
+//      - municipalHoliday: map | null (optional) - custom municipal holiday
+//          if map: exact keys ['name', 'month', 'day']
+//            - name: string (1..60 chars)
+//            - month: int (1..12)
+//            - day: int (1..31)
+//      - includeCarnival: bool (optional) - whether to include Carnival holiday
+//      - updatedAt: string (required, ISO 8601 timestamp, 20..40 chars)
+//
+// 2. Collection: /users/{userId}/events/{eventId}
+//    Document ID: client-generated string
+//    Access: Owner-only (request.auth.uid == userId)
+//    Fields:
+//      - title: string (required, 1..80 chars)
+//      - date: string (required, YYYY-MM-DD)
+//      - categoryId: string (required, 1..64 chars)
+//      - allDay: bool (required)
+//      - start: string (required; '' if allDay == true, HH:MM 24h if allDay == false)
+//      - duration: int (required; 0 if allDay == true, 1..1440 if allDay == false)
+//      - notes: string (required, 0..500 chars)
+//      - repeat: string (required, enum: 'none' | 'daily' | 'weekly' | 'monthly' | 'yearly')
+//      - repeatUntil: string | null (optional; null or YYYY-MM-DD)
+//      - sourcePlanDate: string | null (optional; null or YYYY-MM-DD)
+//      - createdAt: string (required, immutable on update, ISO 8601 timestamp, 20..40 chars)
+//      - updatedAt: string (required, ISO 8601 timestamp, 20..40 chars)
+//
+// 3. Collection: /users/{userId}/plannedDays/{dateKey}
+//    Document ID: dateKey matching YYYY-MM-DD
+//    Access: Owner-only (request.auth.uid == userId)
+//    Fields:
+//      - date: string (required, must equal dateKey, YYYY-MM-DD)
+//      - year: int (required, 2020..2100, must match YYYY prefix of date)
+//      - type: string (required, enum: 'vacation' | 'closure')
+//      - approved: bool (required; must be false when type == 'closure')
+//      - note: string (required, 0..120 chars)
+//      - updatedAt: string (required, ISO 8601 timestamp, 20..40 chars)
+//
+// Note: Date/timestamp strings validate format and bounds (not calendar leap-year
+// logic such as Feb 30). Collection-level cardinality is bounded to mitigate DoS;
+// Firestore Security Rules CEL cannot iterate arbitrary list/map elements.
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the request is authenticated via Firebase Auth
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the authenticated user owns the path under /users/{userId}
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Validate that the resulting document contains only the allowed fields
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    // Validate that the resulting document contains all required fields
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    // Ensure specified fields were not added, modified, or removed on update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate string type and inclusive length bounds
+    function validStringLength(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    // Validate YYYY-MM-DD calendar date key (months 01-12, days 01-31)
+    function isValidDateKey(val) {
+      return val is string &&
+        val.size() == 10 &&
+        val.matches('^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$');
+    }
+
+    // Validate 24-hour HH:MM time string (00:00..23:59)
+    function isValidTimeString(val) {
+      return val is string &&
+        val.size() == 5 &&
+        val.matches('^([01]\\d|2[0-3]):[0-5]\\d$');
+    }
+
+    // Validate ISO 8601 timestamp string (e.g. 2026-12-04T17:34:18.123Z) up to 40 chars
+    function isValidIsoTimestamp(val) {
+      return val is string &&
+        val.size() >= 20 &&
+        val.size() <= 40 &&
+        val.matches('^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])T([01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(\\.\\d{1,9})?(Z|[+-]([01]\\d|2[0-3]):[0-5]\\d)$');
+    }
+
+    // Validate an optional nullable YYYY-MM-DD date string field
+    function isValidOptionalNullableDateKey(data, field) {
+      return !(field in data) ||
+        data[field] == null ||
+        isValidDateKey(data[field]);
+    }
+
+    // Validate an optional boolean field (when present, must be bool)
+    function isValidOptionalBool(data, field) {
+      return !(field in data) || data[field] is bool;
+    }
+
+    // Validate optional municipalHoliday map (when present: null or { name, month, day })
+    function isValidMunicipalHoliday(data) {
+      return !('municipalHoliday' in data) ||
+        data.municipalHoliday == null ||
+        (
+          data.municipalHoliday is map &&
+          data.municipalHoliday.keys().hasOnly(['name', 'month', 'day']) &&
+          data.municipalHoliday.keys().hasAll(['name', 'month', 'day']) &&
+          validStringLength(data.municipalHoliday.name, 1, 60) &&
+          data.municipalHoliday.month is int &&
+          data.municipalHoliday.month >= 1 &&
+          data.municipalHoliday.month <= 12 &&
+          data.municipalHoliday.day is int &&
+          data.municipalHoliday.day >= 1 &&
+          data.municipalHoliday.day <= 31
+        );
+    }
+
+    // ===============================================================
+    // Domain Validators (Called in BOTH create and update rules)
+    // ===============================================================
+
+    function isValidSettings(data) {
+      return hasOnlyAllowedFields(data, [
+          'vacationYear',
+          'allowancesByYear',
+          'categories',
+          'hiddenCategoryIds',
+          'theme',
+          'municipalHoliday',
+          'includeCarnival',
+          'updatedAt'
+        ]) &&
+        hasRequiredFields(data, [
+          'vacationYear',
+          'allowancesByYear',
+          'categories',
+          'hiddenCategoryIds',
+          'theme',
+          'updatedAt'
+        ]) &&
+        data.vacationYear is int &&
+        data.vacationYear >= 2020 &&
+        data.vacationYear <= 2100 &&
+        data.allowancesByYear is map &&
+        data.allowancesByYear.size() <= 30 &&
+        data.categories is list &&
+        data.categories.size() >= 1 &&
+        data.categories.size() <= 30 &&
+        data.hiddenCategoryIds is list &&
+        data.hiddenCategoryIds.size() <= 30 &&
+        data.theme is string &&
+        data.theme in ['dark', 'light', 'system'] &&
+        isValidMunicipalHoliday(data) &&
+        isValidOptionalBool(data, 'includeCarnival') &&
+        isValidIsoTimestamp(data.updatedAt);
+    }
+
+    function isValidEvent(data) {
+      return hasOnlyAllowedFields(data, [
+          'title',
+          'date',
+          'categoryId',
+          'allDay',
+          'start',
+          'duration',
+          'notes',
+          'repeat',
+          'repeatUntil',
+          'sourcePlanDate',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        hasRequiredFields(data, [
+          'title',
+          'date',
+          'categoryId',
+          'allDay',
+          'start',
+          'duration',
+          'notes',
+          'repeat',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        validStringLength(data.title, 1, 80) &&
+        isValidDateKey(data.date) &&
+        validStringLength(data.categoryId, 1, 64) &&
+        data.allDay is bool &&
+        (
+          (data.allDay == true &&
+            data.start is string &&
+            data.start == '' &&
+            data.duration is int &&
+            data.duration == 0) ||
+          (data.allDay == false &&
+            isValidTimeString(data.start) &&
+            data.duration is int &&
+            data.duration >= 1 &&
+            data.duration <= 1440)
+        ) &&
+        validStringLength(data.notes, 0, 500) &&
+        data.repeat is string &&
+        data.repeat in ['none', 'daily', 'weekly', 'monthly', 'yearly'] &&
+        isValidOptionalNullableDateKey(data, 'repeatUntil') &&
+        isValidOptionalNullableDateKey(data, 'sourcePlanDate') &&
+        isValidIsoTimestamp(data.createdAt) &&
+        isValidIsoTimestamp(data.updatedAt);
+    }
+
+    function isValidPlannedDay(data, dateKey) {
+      return hasOnlyAllowedFields(data, [
+          'date',
+          'year',
+          'type',
+          'approved',
+          'note',
+          'updatedAt'
+        ]) &&
+        hasRequiredFields(data, [
+          'date',
+          'year',
+          'type',
+          'approved',
+          'note',
+          'updatedAt'
+        ]) &&
+        isValidDateKey(data.date) &&
+        data.date == dateKey &&
+        data.year is int &&
+        data.year >= 2020 &&
+        data.year <= 2100 &&
+        data.date[0:4] == string(data.year) &&
+        data.type is string &&
+        data.type in ['vacation', 'closure'] &&
+        data.approved is bool &&
+        (data.type != 'closure' || data.approved == false) &&
+        validStringLength(data.note, 0, 120) &&
+        isValidIsoTimestamp(data.updatedAt);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /users/{userId} {
+      // App settings singleton document: /users/{userId}/settings/app
+      match /settings/{settingId} {
+        allow read: if isOwner(userId) && settingId == 'app';
+        allow create: if isOwner(userId) &&
+          settingId == 'app' &&
+          isValidSettings(request.resource.data);
+        allow update: if isOwner(userId) &&
+          settingId == 'app' &&
+          isValidSettings(request.resource.data);
+        allow delete: if isOwner(userId) && settingId == 'app';
+      }
+
+      // User calendar events: /users/{userId}/events/{eventId}
+      match /events/{eventId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidEvent(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidEvent(request.resource.data) &&
+          areImmutableFieldsUnchanged(['createdAt']);
+        allow delete: if isOwner(userId);
+      }
+
+      // User planned vacation/closure days: /users/{userId}/plannedDays/{dateKey}
+      // Note: allow read omits dateKey regex so collection list/snapshot queries
+      // on /users/{userId}/plannedDays succeed; all writes enforce isValidDateKey(dateKey).
+      match /plannedDays/{dateKey} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidDateKey(dateKey) &&
+          isValidPlannedDay(request.resource.data, dateKey);
+        allow update: if isOwner(userId) &&
+          isValidDateKey(dateKey) &&
+          isValidPlannedDay(request.resource.data, dateKey);
+        allow delete: if isOwner(userId) && isValidDateKey(dateKey);
+      }
+    }
+
+    // ===============================================================
+    // Default Deny
+    // ===============================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

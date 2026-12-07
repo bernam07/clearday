@@ -1,0 +1,113 @@
+@if (store.showAuthGate()) {
+  <app-auth-gate />
+} @else {
+  <main class="app-shell">
+    <header class="topbar">
+      <div class="topbar-left">
+        <a
+          class="brand"
+          href="#"
+          aria-label="ClearDay, home"
+          (click)="$event.preventDefault(); store.switchTab('calendar')"
+        >
+          <img class="brand-mark" src="icon.svg" alt="" width="28" height="28" />
+          <span>ClearDay</span>
+        </a>
+
+        <nav class="tabs" role="tablist" aria-label="Sections">
+          <button
+            class="tab"
+            type="button"
+            role="tab"
+            [class.is-active]="store.activeTab() === 'calendar'"
+            [attr.aria-selected]="store.activeTab() === 'calendar'"
+            (click)="store.switchTab('calendar')"
+          >
+            Calendar
+          </button>
+          <button
+            class="tab"
+            type="button"
+            role="tab"
+            [class.is-active]="store.activeTab() === 'vacations'"
+            [attr.aria-selected]="store.activeTab() === 'vacations'"
+            (click)="store.switchTab('vacations')"
+          >
+            Vacations <span class="tab-year">{{ store.vacationYear() }}</span>
+          </button>
+        </nav>
+      </div>
+
+      <div class="topbar-actions">
+        <span
+          class="sync-status"
+          [class.save-error]="store.saveError()"
+          [class.is-cloud]="!!store.firebase.user()"
+          [attr.aria-label]="'Sync status: ' + syncStatusText()"
+          [title]="syncStatusText()"
+        >
+          <i></i>
+          <span class="sync-status-text">{{ syncStatusText() }}</span>
+        </span>
+
+        @if (showInstallButton()) {
+          <button class="pill-button" type="button" (click)="installApp()">Install</button>
+        }
+
+        <button
+          class="pill-button settings-trigger"
+          type="button"
+          aria-label="Open settings"
+          (click)="openSettings()"
+        >
+          @if (store.firebase.user(); as user) {
+            @if (user.photoURL) {
+              <img
+                class="avatar-dot"
+                [src]="user.photoURL"
+                [alt]="user.displayName || 'Account avatar'"
+                width="20"
+                height="20"
+              />
+            }
+          }
+          <span>Settings</span>
+        </button>
+      </div>
+    </header>
+
+    @if (store.notice()) {
+      <div
+        class="notice-banner"
+        [class]="'notice-banner tone-' + store.noticeTone()"
+        role="status"
+        aria-live="polite"
+      >
+        <span>{{ store.notice() }}</span>
+        <button
+          class="notice-dismiss"
+          type="button"
+          aria-label="Dismiss notification"
+          (click)="store.dismissNotice()"
+        >
+          ×
+        </button>
+      </div>
+    }
+
+    @if (store.activeTab() === 'calendar') {
+      <app-calendar-view
+        (newEvent)="openNewEvent($event)"
+        (editEvent)="openEditEvent($event)"
+        (openCategories)="openCategoryEditor()"
+      />
+    } @else {
+      <app-vacation-planner (openSettings)="openSettings()" />
+    }
+  </main>
+
+  <app-event-dialog />
+  <app-category-dialog />
+  <app-settings-dialog />
+  <app-confirm-dialog />
+}

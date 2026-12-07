@@ -1,0 +1,339 @@
+import { parseDate } from '../utils/date.utils';
+import { holidaysForYear } from '../utils/holidays.utils';
+
+export const DEFAULT_VACATION_YEAR = 2027;
+export const STORAGE_KEY = 'clearday-calendar-v2';
+export const LEGACY_STORAGE_KEYS = ['plano-calendar-v2', 'plano-ferias-2027'];
+export const DURATION_OPTIONS = [10, 30, 60, 120, 180, 240, 300, 360, 480] as const;
+
+export type RepeatRule = 'none' | 'daily' | 'weekly' | 'monthly' | 'yearly';
+export type ThemeMode = 'dark' | 'light' | 'system';
+export type PlanType = 'vacation' | 'closure';
+
+export interface CalendarCategory {
+  id: string;
+  name: string;
+  color: string;
+  locked: boolean;
+}
+
+export interface CalendarEvent {
+  id: string;
+  title: string;
+  date: string;
+  categoryId: string;
+  allDay: boolean;
+  start: string;
+  duration: number;
+  notes: string;
+  repeat: RepeatRule;
+  repeatUntil?: string | null;
+  sourcePlanDate?: string | null;
+  isHoliday?: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface CalendarEventOccurrence extends CalendarEvent {
+  displayStart: string;
+  displayDuration: number;
+  occurrenceDate: string;
+  occurrenceKey: string;
+}
+
+export interface EventConflict {
+  title: string;
+  date: string;
+}
+
+export interface BridgeSuggestion {
+  holidayName: string;
+  holidayDate: string;
+  leaveDates: string[];
+  daysOff: number;
+}
+
+export interface PlannedDay {
+  date: string;
+  year: number;
+  type: PlanType;
+  approved: boolean;
+  note: string;
+  updatedAt?: string;
+}
+
+export interface YearAllowance {
+  vacation: number;
+  closure: number;
+}
+
+export interface MunicipalHoliday {
+  name: string;
+  month: number;
+  day: number;
+}
+
+export interface HolidayOptions {
+  includeCarnival: boolean;
+  municipalHoliday: MunicipalHoliday | null;
+}
+
+export interface AppSettings {
+  vacationYear: number;
+  allowancesByYear: Record<string, YearAllowance>;
+  categories: CalendarCategory[];
+  hiddenCategoryIds: string[];
+  theme: ThemeMode;
+  includeCarnival: boolean;
+  municipalHoliday: MunicipalHoliday | null;
+  updatedAt: string;
+}
+
+export interface StoredData {
+  vacationAllowance?: number;
+  closureAllowance?: number;
+  allowancesByYear?: Record<string, YearAllowance>;
+  vacationYear: number;
+  plan: Record<string, PlannedDay>;
+  events: CalendarEvent[];
+  categories: CalendarCategory[];
+  hiddenCategoryIds: string[];
+  theme?: ThemeMode;
+  includeCarnival?: boolean;
+  municipalHoliday?: MunicipalHoliday | null;
+}
+
+export interface CalendarCell {
+  date: string;
+  day: number;
+  outside: boolean;
+}
+
+export interface EventDraft {
+  id: string;
+  title: string;
+  date: string;
+  categoryId: string;
+  allDay: boolean;
+  start: string;
+  duration: string;
+  customDuration: string;
+  notes: string;
+  repeat: RepeatRule;
+  repeatUntil: string;
+}
+
+export interface PlannedBlock {
+  startDate: string;
+  endDate: string;
+  workdays: number;
+  totalDaysOff: number;
+  dates: string[];
+  type: PlanType;
+  allApproved: boolean;
+}
+
+export const DEFAULT_ALLOWANCE: YearAllowance = {
+  vacation: 22,
+  closure: 5,
+};
+
+export const DEFAULT_CATEGORIES: CalendarCategory[] = [
+  { id: 'holiday', name: 'Holidays', color: '#e89a45', locked: true },
+  { id: 'personal', name: 'Personal', color: '#78be84', locked: false },
+  { id: 'work', name: 'Work', color: '#4d79b8', locked: false },
+  { id: 'vacation', name: 'Vacation', color: '#7d8ed6', locked: true },
+  { id: 'closure', name: 'Office closure', color: '#d19a61', locked: true },
+];
+
+export const PORTUGAL_MUNICIPAL_PRESETS: MunicipalHoliday[] = [
+  { name: "Lisbon (St. Anthony's Day)", month: 6, day: 13 },
+  { name: "Porto (St. John's Day)", month: 6, day: 24 },
+  { name: "Braga (St. John's Day)", month: 6, day: 24 },
+  { name: 'Coimbra (Queen St. Isabel)', month: 7, day: 4 },
+  { name: 'Aveiro (St. Joana)', month: 5, day: 12 },
+  { name: 'Faro (City Day)', month: 9, day: 7 },
+  { name: 'Setúbal (Bocage Day)', month: 9, day: 15 },
+  { name: 'Funchal (City Day)', month: 8, day: 21 },
+];
+
+export function defaultCategories(): CalendarCategory[] {
+  return DEFAULT_CATEGORIES.map((category) => ({ ...category }));
+}
+
+export function normalizeAllowance(value: unknown, fallback: number, max: number): number {
+  const num = Number(value);
+  return Number.isFinite(num) ? Math.max(0, Math.min(max, Math.round(num))) : fallback;
+}
+
+export function normalizeAllowancesByYear(
+  raw: unknown,
+  legacyVacation?: unknown,
+  legacyClosure?: unknown,
+  fallbackYear = DEFAULT_VACATION_YEAR,
+): Record<string, YearAllowance> {
+  const result: Record<string, YearAllowance> = {};
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    for (const [yearKey, value] of Object.entries(raw)) {
+      if (!/^\d{4}$/.test(yearKey) || !value || typeof value !== 'object') continue;
+      const entry = value as Partial<YearAllowance>;
+      result[yearKey] = {
+        vacation: normalizeAllowance(entry.vacation, DEFAULT_ALLOWANCE.vacation, 60),
+        closure: normalizeAllowance(entry.closure, DEFAULT_ALLOWANCE.closure, 30),
+      };
+    }
+  }
+  if (
+    Object.keys(result).length === 0 &&
+    (legacyVacation !== undefined || legacyClosure !== undefined)
+  ) {
+    result[String(fallbackYear)] = {
+      vacation: normalizeAllowance(legacyVacation, DEFAULT_ALLOWANCE.vacation, 60),
+      closure: normalizeAllowance(legacyClosure, DEFAULT_ALLOWANCE.closure, 30),
+    };
+  }
+  return result;
+}
+
+export function normalizeTheme(value: unknown): ThemeMode {
+  return value === 'light' || value === 'dark' || value === 'system' ? value : 'system';
+}
+
+export function normalizeMunicipalHoliday(raw: unknown): MunicipalHoliday | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const candidate = raw as Partial<MunicipalHoliday>;
+  const name = typeof candidate.name === 'string' ? candidate.name.trim().slice(0, 60) : '';
+  const month = Number(candidate.month);
+  const day = Number(candidate.day);
+  if (!name || !Number.isInteger(month) || month < 1 || month > 12) return null;
+  if (!Number.isInteger(day) || day < 1 || day > 31) return null;
+  return { name, month, day };
+}
+
+export function normalizeCategories(raw: unknown): CalendarCategory[] {
+  const source = Array.isArray(raw) ? raw : [];
+  const categories = new Map<string, CalendarCategory>();
+  const legacyDefaultNames: Record<string, string> = {
+    holiday: 'Feriados',
+    work: 'Trabalho',
+    vacation: 'Férias',
+  };
+  for (const item of source) {
+    if (!item || typeof item !== 'object') continue;
+    const candidate = item as Partial<CalendarCategory>;
+    if (
+      typeof candidate.id !== 'string' ||
+      typeof candidate.name !== 'string' ||
+      !/^#[\da-f]{6}$/i.test(candidate.color ?? '')
+    ) {
+      continue;
+    }
+    const name = candidate.name.trim().slice(0, 30);
+    if (!name) continue;
+    const defaultCategory = DEFAULT_CATEGORIES.find((category) => category.id === candidate.id);
+    categories.set(candidate.id, {
+      id: candidate.id,
+      name:
+        defaultCategory && legacyDefaultNames[candidate.id] === name ? defaultCategory.name : name,
+      color: candidate.color!,
+      locked: defaultCategory?.locked ?? candidate.locked === true,
+    });
+  }
+  for (const builtin of DEFAULT_CATEGORIES) {
+    const saved = categories.get(builtin.id);
+    categories.set(builtin.id, saved ? { ...saved, locked: builtin.locked } : { ...builtin });
+  }
+  return [...categories.values()].slice(0, 30);
+}
+
+export function normalizePlan(
+  raw: unknown,
+  holidayOptions?: HolidayOptions,
+): Record<string, PlannedDay> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const result: Record<string, PlannedDay> = {};
+  for (const [date, value] of Object.entries(raw)) {
+    const parsed = parseDate(date);
+    if (
+      !parsed ||
+      [0, 6].includes(parsed.getDay()) ||
+      holidaysForYear(parsed.getFullYear(), holidayOptions)[date]
+    ) {
+      continue;
+    }
+    const entry =
+      typeof value === 'string' ? { type: value, approved: false, note: '' } : value;
+    if (!entry || typeof entry !== 'object') continue;
+    const candidate = entry as Partial<PlannedDay>;
+    if (candidate.type !== 'vacation' && candidate.type !== 'closure') continue;
+    result[date] = {
+      date,
+      year: parsed.getFullYear(),
+      type: candidate.type,
+      approved: candidate.type === 'vacation' && candidate.approved === true,
+      note: typeof candidate.note === 'string' ? candidate.note.trim().slice(0, 120) : '',
+      ...(typeof candidate.updatedAt === 'string' ? { updatedAt: candidate.updatedAt } : {}),
+    };
+  }
+  return result;
+}
+
+export function normalizeEvents(raw: unknown): CalendarEvent[] {
+  if (!Array.isArray(raw)) return [];
+  const validRepeats: RepeatRule[] = ['none', 'daily', 'weekly', 'monthly', 'yearly'];
+  const nowIso = new Date().toISOString();
+  return raw.flatMap((item): CalendarEvent[] => {
+    if (!item || typeof item !== 'object') return [];
+    const event = item as Partial<CalendarEvent>;
+    if (
+      typeof event.id !== 'string' ||
+      typeof event.title !== 'string' ||
+      !event.title.trim() ||
+      typeof event.date !== 'string' ||
+      !parseDate(event.date) ||
+      typeof event.categoryId !== 'string'
+    ) {
+      return [];
+    }
+    const allDay = event.allDay === true;
+    const repeat = validRepeats.includes(event.repeat as RepeatRule)
+      ? (event.repeat as RepeatRule)
+      : 'none';
+    if (
+      !allDay &&
+      (typeof event.start !== 'string' ||
+        !/^([01]\d|2[0-3]):[0-5]\d$/.test(event.start) ||
+        !Number.isInteger(event.duration) ||
+        Number(event.duration) < 1 ||
+        Number(event.duration) > 1440)
+    ) {
+      return [];
+    }
+    const repeatUntil =
+      repeat !== 'none' && typeof event.repeatUntil === 'string' && parseDate(event.repeatUntil)
+        ? event.repeatUntil
+        : null;
+    const sourcePlanDate =
+      typeof event.sourcePlanDate === 'string' && parseDate(event.sourcePlanDate)
+        ? event.sourcePlanDate
+        : null;
+
+    return [
+      {
+        id: event.id,
+        title: event.title.trim().slice(0, 80),
+        date: event.date,
+        categoryId: event.categoryId,
+        allDay,
+        start: allDay ? '' : event.start!,
+        duration: allDay ? 0 : Number(event.duration),
+        notes: typeof event.notes === 'string' ? event.notes.slice(0, 500) : '',
+        repeat,
+        repeatUntil,
+        sourcePlanDate,
+        createdAt: typeof event.createdAt === 'string' ? event.createdAt : nowIso,
+        updatedAt: typeof event.updatedAt === 'string' ? event.updatedAt : nowIso,
+      },
+    ];
+  });
+}

@@ -1,0 +1,344 @@
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  ElementRef,
+  computed,
+  inject,
+  signal,
+  viewChild,
+} from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import {
+  MunicipalHoliday,
+  PORTUGAL_MUNICIPAL_PRESETS,
+  ThemeMode,
+} from '../../core/models/calendar.models';
+import { PlannerStoreService } from '../../core/services/planner-store.service';
+import { handleDialogBackdropClick } from '../../core/utils/dialog.utils';
+import {
+  exportBackupJson,
+  exportCalendarIcs,
+  parseBackupJson,
+} from '../../core/utils/export.utils';
+
+@Component({
+  selector: 'app-settings-dialog',
+  imports: [FormsModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <dialog
+      #dialogEl
+      class="app-dialog settings-dialog"
+      [attr.closedby]="'any'"
+      aria-labelledby="settings-dialog-title"
+      (click)="onBackdropClick($event)"
+    >
+      <div class="dialog-body">
+        <div class="dialog-heading">
+          <div>
+            <h2 id="settings-dialog-title">Settings</h2>
+            <p class="dialog-subtitle">Appearance, holidays, account and portable backups.</p>
+          </div>
+          <button class="icon-button" type="button" aria-label="Close settings" (click)="close()">
+            ×
+          </button>
+        </div>
+
+        <section class="settings-group" aria-labelledby="settings-theme-heading">
+          <h3 id="settings-theme-heading">Appearance</h3>
+          <div class="segmented-control" role="radiogroup" aria-labelledby="settings-theme-heading">
+            <button
+              type="button"
+              role="radio"
+              [class.is-active]="store.theme() === 'system'"
+              [attr.aria-checked]="store.theme() === 'system'"
+              (click)="setTheme('system')"
+            >
+              System ({{ systemSchemeLabel() }})
+            </button>
+            <button
+              type="button"
+              role="radio"
+              [class.is-active]="store.theme() === 'light'"
+              [attr.aria-checked]="store.theme() === 'light'"
+              (click)="setTheme('light')"
+            >
+              Light
+            </button>
+            <button
+              type="button"
+              role="radio"
+              [class.is-active]="store.theme() === 'dark'"
+              [attr.aria-checked]="store.theme() === 'dark'"
+              (click)="setTheme('dark')"
+            >
+              Dark
+            </button>
+          </div>
+        </section>
+
+        <section class="settings-group" aria-labelledby="settings-holidays-heading">
+          <h3 id="settings-holidays-heading">Portugal holidays</h3>
+          <label class="toggle-row">
+            <input
+              type="checkbox"
+              [ngModel]="store.includeCarnival()"
+              (ngModelChange)="store.setIncludeCarnival($event)"
+            />
+            <span>Include Carnival Tuesday as a holiday</span>
+          </label>
+          <label class="form-field compact-field">
+            Municipal holiday
+            <select
+              [ngModel]="selectedMunicipalKey()"
+              (ngModelChange)="onMunicipalChange($event)"
+              aria-label="Municipal holiday"
+            >
+              <option value="">None</option>
+              @for (preset of municipalPresets; track preset.name) {
+                <option [value]="municipalKey(preset)">{{ preset.name }}</option>
+              }
+            </select>
+          </label>
+        </section>
+
+        <section class="settings-group" aria-labelledby="settings-data-heading">
+          <h3 id="settings-data-heading">Export &amp; backup</h3>
+          <div class="settings-action-row">
+            <button class="secondary-button" type="button" (click)="exportIcs()">
+              Export calendar (.ics)
+            </button>
+            <button class="secondary-button" type="button" (click)="exportJson()">
+              Download backup (.json)
+            </button>
+            <button class="secondary-button" type="button" (click)="triggerImport()">
+              Import backup (.json)
+            </button>
+          </div>
+          <input
+            #importInput
+            type="file"
+            accept="application/json,.json"
+            hidden
+            (change)="onImportFileSelected($event)"
+          />
+        </section>
+
+        @if (store.firebase.isConfigured) {
+          <section class="settings-group" aria-labelledby="settings-account-heading">
+            <h3 id="settings-account-heading">Cloud sync</h3>
+            @if (store.firebase.user(); as user) {
+              <div class="account-card">
+                @if (user.photoURL) {
+                  <img
+                    [src]="user.photoURL"
+                    [alt]="user.displayName || 'Account avatar'"
+                    width="34"
+                    height="34"
+                  />
+                }
+                <div class="account-meta">
+                  <strong>{{ user.displayName || 'Google Account' }}</strong>
+                  <span>{{ user.email }}</span>
+                </div>
+                <button class="secondary-button" type="button" (click)="signOut()">Sign out</button>
+              </div>
+            } @else {
+              <div class="account-card">
+                <div class="account-meta">
+                  <strong>Local device mode</strong>
+                  <span>Sign in with Google to sync across devices via Firestore.</span>
+                </div>
+                <button
+                  class="primary-button"
+                  type="button"
+                  [disabled]="signingIn()"
+                  (click)="signIn()"
+                >
+                  {{ signingIn() ? 'Signing in…' : 'Sign in' }}
+                </button>
+              </div>
+            }
+          </section>
+        }
+
+        <div class="dialog-actions">
+          <span></span>
+          <button class="primary-button" type="button" (click)="close()">Done</button>
+        </div>
+      </div>
+    </dialog>
+  `,
+})
+export class SettingsDialogComponent {
+  protected readonly store = inject(PlannerStoreService);
+  private readonly destroyRef = inject(DestroyRef);
+  protected readonly municipalPresets = PORTUGAL_MUNICIPAL_PRESETS;
+  protected readonly signingIn = signal(false);
+
+  private readonly dialogEl = viewChild<ElementRef<HTMLDialogElement>>('dialogEl');
+  private readonly importInput = viewChild<ElementRef<HTMLInputElement>>('importInput');
+  private signInAttempt = 0;
+  private cleanupSignInWatchers: (() => void) | null = null;
+
+  constructor() {
+    this.destroyRef.onDestroy(() => this.clearSignInWatchers());
+  }
+
+  protected readonly systemSchemeLabel = computed(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return 'auto';
+    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  });
+
+  open(): void {
+    queueMicrotask(() => this.dialogEl()?.nativeElement.showModal());
+  }
+
+  protected close(): void {
+    this.dialogEl()?.nativeElement.close();
+  }
+
+  protected onBackdropClick(event: MouseEvent): void {
+    handleDialogBackdropClick(this.dialogEl()?.nativeElement, event);
+  }
+
+  protected setTheme(mode: ThemeMode): void {
+    this.store.setTheme(mode);
+  }
+
+  protected municipalKey(preset: MunicipalHoliday): string {
+    return `${preset.month}-${preset.day}-${preset.name}`;
+  }
+
+  protected selectedMunicipalKey(): string {
+    const current = this.store.municipalHoliday();
+    return current ? this.municipalKey(current) : '';
+  }
+
+  protected onMunicipalChange(key: string): void {
+    if (!key) {
+      this.store.setMunicipalHoliday(null);
+      return;
+    }
+    const found = this.municipalPresets.find((p) => this.municipalKey(p) === key) ?? null;
+    this.store.setMunicipalHoliday(found);
+  }
+
+  protected exportIcs(): void {
+    exportCalendarIcs(this.store.events(), this.store.categories());
+    this.store.showNotice('Exported calendar (.ics).', 'success');
+  }
+
+  protected exportJson(): void {
+    exportBackupJson(this.store.exportSnapshot());
+    this.store.showNotice('Downloaded backup (.json).', 'success');
+  }
+
+  protected triggerImport(): void {
+    this.importInput()?.nativeElement.click();
+  }
+
+  protected async onImportFileSelected(event: Event): Promise<void> {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    const text = await file.text();
+    const parsed = parseBackupJson(text);
+    if (!parsed) {
+      this.store.showNotice('That file is not a valid ClearDay backup JSON.', 'error');
+      return;
+    }
+    this.store.importBackup(parsed);
+    this.close();
+  }
+
+  protected async signIn(): Promise<void> {
+    const attempt = ++this.signInAttempt;
+    this.clearSignInWatchers();
+    this.signingIn.set(true);
+    this.watchReturnToTab(attempt);
+
+    try {
+      await this.store.signInWithGoogle();
+      if (this.signInAttempt === attempt) {
+        this.close();
+      }
+    } catch (error) {
+      if (this.signInAttempt !== attempt) return;
+      console.error('Google sign-in failed', error);
+      const code = (error as { code?: string })?.code;
+      if (code === 'auth/popup-blocked') {
+        this.store.showNotice(
+          'Your browser blocked the sign-in popup. Allow popups for ClearDay and try again.',
+          'warning',
+        );
+        this.close();
+      } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        // User intentionally cancelled — stay cleanly ready
+      } else {
+        this.store.showNotice('Google sign-in could not be completed. Try again.', 'error');
+        this.close();
+      }
+    } finally {
+      if (this.signInAttempt === attempt) {
+        this.clearSignInWatchers();
+        this.signingIn.set(false);
+      }
+    }
+  }
+
+  private watchReturnToTab(attempt: number): void {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    let graceTimer: ReturnType<typeof setTimeout> | null = null;
+    let leftPage = false;
+
+    const scheduleRecovery = (): void => {
+      if (graceTimer) clearTimeout(graceTimer);
+      graceTimer = setTimeout(() => {
+        if (this.signInAttempt !== attempt) return;
+        if (!this.store.firebase.user()) {
+          this.signInAttempt += 1;
+          this.clearSignInWatchers();
+          this.signingIn.set(false);
+        }
+      }, 1200);
+    };
+
+    const onBlur = (): void => {
+      leftPage = true;
+    };
+    const onFocus = (): void => {
+      if (leftPage) scheduleRecovery();
+    };
+    const onVisibility = (): void => {
+      if (document.visibilityState === 'hidden') {
+        leftPage = true;
+      } else if (document.visibilityState === 'visible' && leftPage) {
+        scheduleRecovery();
+      }
+    };
+
+    window.addEventListener('blur', onBlur);
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
+
+    this.cleanupSignInWatchers = () => {
+      if (graceTimer) clearTimeout(graceTimer);
+      window.removeEventListener('blur', onBlur);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }
+
+  private clearSignInWatchers(): void {
+    this.cleanupSignInWatchers?.();
+    this.cleanupSignInWatchers = null;
+  }
+
+  protected async signOut(): Promise<void> {
+    await this.store.signOut();
+    this.close();
+  }
+}

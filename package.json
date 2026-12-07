@@ -1,0 +1,39 @@
+{
+  "name": "clearday",
+  "version": "2.0.0",
+  "scripts": {
+    "ng": "ng",
+    "env": "node scripts/write-env.mjs",
+    "prestart": "npm run env",
+    "start": "ng serve",
+    "prebuild": "npm run env",
+    "build": "ng build",
+    "prewatch": "npm run env",
+    "watch": "ng build --watch --configuration development",
+    "pretest": "npm run env",
+    "test": "ng test --watch=false",
+    "deploy": "npm run build && npx -y firebase-tools@latest deploy"
+  },
+  "private": true,
+  "packageManager": "npm@11.19.1",
+  "dependencies": {
+    "@angular/common": "^22.3.0",
+    "@angular/compiler": "^22.3.0",
+    "@angular/core": "^22.3.0",
+    "@angular/forms": "^22.3.0",
+    "@angular/platform-browser": "^22.3.0",
+    "@angular/service-worker": "^22.3.0",
+    "firebase": "^13.4.0",
+    "rxjs": "~7.8.0",
+    "tslib": "^2.3.0"
+  },
+  "devDependencies": {
+    "@angular/build": "^22.3.0",
+    "@angular/cli": "^22.3.0",
+    "@angular/compiler-cli": "^22.3.0",
+    "jsdom": "^31.0.0",
+    "prettier": "^3.8.1",
+    "typescript": "~6.0.2",
+    "vitest": "^5.0.0"
+  }
+}

@@ -1,0 +1,492 @@
+import { TestBed } from '@angular/core/testing';
+import { App } from './app';
+import { PlannerStoreService } from './core/services/planner-store.service';
+import { eventOccurrencesForDate } from './core/utils/recurrence.utils';
+import { WEEK_HOUR_HEIGHT, layoutDayTimedEvents } from './core/utils/week-layout.utils';
+
+describe('App', () => {
+  const dateKey = (date: Date) =>
+    `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+
+  beforeEach(async () => {
+    localStorage.clear();
+    await TestBed.configureTestingModule({
+      imports: [App],
+    }).compileComponents();
+  });
+
+  it('creates the calendar with category visibility controls', () => {
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    expect(compiled.querySelector('.month-grid .month-cell')).not.toBeNull();
+    expect(compiled.querySelectorAll('.calendar-category')).toHaveLength(5);
+  });
+
+  it('shows the 2027 vacation planner and 13 national holidays', () => {
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    const compiled = fixture.nativeElement as HTMLElement;
+    const tabs = compiled.querySelectorAll<HTMLButtonElement>('.tab');
+
+    tabs[1].click();
+    fixture.detectChanges();
+
+    expect(compiled.querySelector('.summary-value')?.textContent).toContain('22');
+    expect(compiled.querySelectorAll('.holiday-list li')).toHaveLength(13);
+    expect(compiled.querySelectorAll('.vacation-month')).toHaveLength(12);
+  });
+
+  it('shows a timed event on each date it spans', () => {
+    const eventDate = new Date();
+    eventDate.setDate(19);
+    const nextDate = new Date(eventDate);
+    nextDate.setDate(20);
+    localStorage.setItem(
+      'plano-calendar-v2',
+      JSON.stringify({
+        events: [
+          {
+            id: 'overnight-event',
+            title: 'Overnight event',
+            date: dateKey(eventDate),
+            categoryId: 'personal',
+            allDay: false,
+            start: '23:30',
+            duration: 180,
+            notes: '',
+          },
+        ],
+      }),
+    );
+
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    const compiled = fixture.nativeElement as HTMLElement;
+    const firstDay = compiled.querySelector<HTMLElement>(
+      `.month-cell[data-date="${dateKey(eventDate)}"]`,
+    );
+    const secondDay = compiled.querySelector<HTMLElement>(
+      `.month-cell[data-date="${dateKey(nextDate)}"]`,
+    );
+
+    expect(firstDay?.textContent).toContain('23:30 Overnight event');
+    expect(secondDay?.textContent).toContain('00:00 Overnight event');
+
+    secondDay?.click();
+    fixture.detectChanges();
+    expect(compiled.querySelector('.agenda-time')?.textContent).toBe('00:00–02:30');
+  });
+
+  it('preserves both segments for an overnight daily recurring event', () => {
+    const occurrences = eventOccurrencesForDate(
+      {
+        id: 'night-shift',
+        title: 'Night shift',
+        date: '2027-01-10',
+        categoryId: 'work',
+        allDay: false,
+        start: '23:00',
+        duration: 120,
+        notes: '',
+        repeat: 'daily',
+      },
+      '2027-01-11',
+    );
+
+    expect(occurrences).toHaveLength(2);
+    expect(occurrences[0].displayStart).toBe('00:00');
+    expect(occurrences[0].displayDuration).toBe(60);
+    expect(occurrences[1].displayStart).toBe('23:00');
+    expect(occurrences[1].displayDuration).toBe(60);
+  });
+
+  it('clamps monthly recurring events on day 31 to the end of shorter months', () => {
+    const febOccurrences = eventOccurrencesForDate(
+      {
+        id: 'month-end',
+        title: 'Month-end report',
+        date: '2027-01-31',
+        categoryId: 'work',
+        allDay: true,
+        start: '',
+        duration: 0,
+        notes: '',
+        repeat: 'monthly',
+      },
+      '2027-02-28',
+    );
+    expect(febOccurrences).toHaveLength(1);
+    expect(febOccurrences[0].title).toBe('Month-end report');
+  });
+
+  it('switches between a seven-day week grid and a month agenda', () => {
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    const compiled = fixture.nativeElement as HTMLElement;
+
+    compiled.querySelector<HTMLButtonElement>('.view-switcher button:nth-child(2)')?.click();
+    fixture.detectChanges();
+    expect(compiled.querySelectorAll('.week-grid .month-cell[data-date]')).toHaveLength(7);
+
+    compiled.querySelector<HTMLButtonElement>('.view-switcher button:nth-child(3)')?.click();
+    fixture.detectChanges();
+    expect(compiled.querySelector('.agenda-list')).not.toBeNull();
+  });
+
+  it('shows recurring events on matching dates until their end date', () => {
+    const today = new Date();
+    const firstOfMonth = new Date(today.getFullYear(), today.getMonth(), 1, 12);
+    const secondDate = new Date(today.getFullYear(), today.getMonth(), 2, 12);
+    const fourthDate = new Date(today.getFullYear(), today.getMonth(), 4, 12);
+    localStorage.setItem(
+      'plano-calendar-v2',
+      JSON.stringify({
+        events: [
+          {
+            id: 'daily-event',
+            title: 'Daily event',
+            date: dateKey(firstOfMonth),
+            categoryId: 'personal',
+            allDay: false,
+            start: '09:00',
+            duration: 60,
+            notes: '',
+            repeat: 'daily',
+            repeatUntil: dateKey(new Date(today.getFullYear(), today.getMonth(), 3, 12)),
+          },
+        ],
+      }),
+    );
+
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    const compiled = fixture.nativeElement as HTMLElement;
+
+    expect(
+      compiled.querySelector(`.month-cell[data-date="${dateKey(secondDate)}"]`)?.textContent,
+    ).toContain('09:00 Daily event');
+    expect(
+      compiled.querySelector(`.month-cell[data-date="${dateKey(fourthDate)}"]`)?.textContent,
+    ).not.toContain('Daily event');
+  });
+
+  it('warns about overlapping event schedules without blocking event entry', async () => {
+    const today = dateKey(new Date());
+    localStorage.setItem(
+      'plano-calendar-v2',
+      JSON.stringify({
+        events: [
+          {
+            id: 'existing-event',
+            title: 'Existing meeting',
+            date: today,
+            categoryId: 'work',
+            allDay: false,
+            start: '09:00',
+            duration: 60,
+            notes: '',
+          },
+        ],
+      }),
+    );
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    const compiled = fixture.nativeElement as HTMLElement;
+    const dialog = compiled.querySelector<HTMLDialogElement>('app-event-dialog dialog.app-dialog');
+    if (dialog) {
+      dialog.showModal = () => dialog.setAttribute('open', '');
+      dialog.close = () => dialog.removeAttribute('open');
+    }
+
+    compiled.querySelector<HTMLButtonElement>('.calendar-controls > .primary-button')?.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const title = compiled.querySelector<HTMLInputElement>('input[name="eventTitle"]');
+    if (title) {
+      title.value = 'New meeting';
+      title.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(title?.value).toBe('New meeting');
+    expect(compiled.querySelector('.conflict-warning')?.textContent).toContain('Existing meeting');
+    expect(compiled.querySelector('.conflict-warning')?.textContent).toContain(
+      'You can still save it',
+    );
+    compiled
+      .querySelector<HTMLButtonElement>('app-event-dialog .dialog-actions .primary-button')
+      ?.click();
+    fixture.detectChanges();
+    expect(
+      (JSON.parse(localStorage.getItem('clearday-calendar-v2') ?? '{}') as { events: unknown[] })
+        .events,
+    ).toHaveLength(2);
+  });
+
+  it('keeps vacation plans and allowances isolated per year and suggests long weekends', () => {
+    const fixture = TestBed.createComponent(App);
+    const store = TestBed.inject(PlannerStoreService);
+    fixture.detectChanges();
+    const compiled = fixture.nativeElement as HTMLElement;
+    compiled.querySelectorAll<HTMLButtonElement>('.tab')[1].click();
+    fixture.detectChanges();
+
+    store.setAllowance('vacation', '25');
+    compiled.querySelector<HTMLButtonElement>('.vacation-day[data-date="2027-01-04"]')?.click();
+    fixture.detectChanges();
+    expect(store.vacationAllowance()).toBe(25);
+
+    const yearSelect = compiled.querySelector<HTMLSelectElement>('.year-picker select');
+    if (yearSelect) {
+      yearSelect.value = '2028';
+      yearSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    fixture.detectChanges();
+    expect(compiled.querySelector('.vacation-intro h1')?.textContent).toContain('2028');
+    expect(store.vacationAllowance()).toBe(22);
+    expect(compiled.querySelector('.selection-count')?.textContent).toBe('0');
+
+    const suggestions = compiled.querySelectorAll<HTMLButtonElement>('.bridge-suggestion');
+    expect(suggestions.length).toBeGreaterThan(0);
+    suggestions[0].click();
+    fixture.detectChanges();
+    expect(Number(compiled.querySelector('.selection-count')?.textContent)).toBeGreaterThan(0);
+
+    if (yearSelect) {
+      yearSelect.value = '2027';
+      yearSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    fixture.detectChanges();
+    expect(compiled.querySelector('.selection-count')?.textContent).toBe('1');
+    expect(store.vacationAllowance()).toBe(25);
+  });
+
+  it('syncs both approved vacations and office closures to the primary calendar', () => {
+    const fixture = TestBed.createComponent(App);
+    const store = TestBed.inject(PlannerStoreService);
+    fixture.detectChanges();
+    const compiled = fixture.nativeElement as HTMLElement;
+    const tabs = compiled.querySelectorAll<HTMLButtonElement>('.tab');
+
+    tabs[1].click();
+    fixture.detectChanges();
+    compiled.querySelector<HTMLButtonElement>('.vacation-day[data-date="2027-01-04"]')?.click();
+    fixture.detectChanges();
+    compiled.querySelector<HTMLButtonElement>('.approval-button')?.click();
+    fixture.detectChanges();
+
+    store.choosePlanMode('closure');
+    fixture.detectChanges();
+    compiled.querySelector<HTMLButtonElement>('.vacation-day[data-date="2027-01-05"]')?.click();
+    fixture.detectChanges();
+
+    tabs[0].click();
+    fixture.detectChanges();
+
+    for (
+      let attempt = 0;
+      attempt < 24 && !compiled.querySelector('h1')?.textContent?.includes('January 2027');
+      attempt++
+    ) {
+      compiled.querySelector<HTMLButtonElement>('#next-month')?.click();
+      fixture.detectChanges();
+    }
+
+    expect(
+      compiled.querySelector<HTMLElement>('.month-cell[data-date="2027-01-04"]')?.textContent,
+    ).toContain('Vacation');
+    expect(
+      compiled.querySelector<HTMLElement>('.month-cell[data-date="2027-01-05"]')?.textContent,
+    ).toContain('Office closure');
+
+    tabs[1].click();
+    fixture.detectChanges();
+    store.removePlannedDate('2027-01-04');
+    store.removePlannedDate('2027-01-05');
+    fixture.detectChanges();
+
+    tabs[0].click();
+    fixture.detectChanges();
+    expect(
+      compiled.querySelector('.month-cell[data-date="2027-01-04"]')?.textContent,
+    ).not.toContain('Vacation');
+    expect(
+      compiled.querySelector('.month-cell[data-date="2027-01-05"]')?.textContent,
+    ).not.toContain('Office closure');
+  });
+
+  it('rejects a multi-day bridge suggestion atomically when remaining balance is insufficient', () => {
+    const store = TestBed.inject(PlannerStoreService);
+    store.setVacationYear(2027);
+    store.setAllowance('vacation', '1');
+    store.applyBridgeSuggestion(['2027-01-04', '2027-01-05']);
+
+    expect(store.plannedEntries()).toHaveLength(0);
+    expect(store.notice()).toContain('requires 2 vacation days');
+  });
+
+  it('adds Carnival and municipal holidays to the holiday count when enabled', () => {
+    const store = TestBed.inject(PlannerStoreService);
+    store.setVacationYear(2027);
+    expect(store.holidayCount()).toBe(13);
+
+    store.setIncludeCarnival(true);
+    store.setMunicipalHoliday({ name: "Lisbon (St. Anthony's Day)", month: 6, day: 13 });
+    expect(store.holidayCount()).toBe(15);
+    expect(store.canPlanDate('2027-06-13')).toBe(false);
+  });
+
+  it('auto-reveals a hidden category when saving a new event into it and shows a global notice', () => {
+    const fixture = TestBed.createComponent(App);
+    const store = TestBed.inject(PlannerStoreService);
+    fixture.detectChanges();
+
+    store.toggleCategoryVisibility('work', false);
+    expect(store.isCategoryVisible('work')).toBe(false);
+
+    store.saveEvent({
+      id: 'hidden-cat-event',
+      title: 'Quarterly review',
+      date: dateKey(new Date()),
+      categoryId: 'work',
+      allDay: false,
+      start: '11:00',
+      duration: 60,
+      notes: '',
+      repeat: 'none',
+    });
+    fixture.detectChanges();
+
+    expect(store.isCategoryVisible('work')).toBe(true);
+    const compiled = fixture.nativeElement as HTMLElement;
+    expect(compiled.querySelector('.notice-banner')?.textContent).toContain('turned back on');
+
+    compiled.querySelector<HTMLButtonElement>('.notice-dismiss')?.click();
+    fixture.detectChanges();
+    expect(compiled.querySelector('.notice-banner')).toBeNull();
+  });
+
+  it('uses an in-app confirmation prompt for resetting only the active planning year', () => {
+    const store = TestBed.inject(PlannerStoreService);
+    store.setVacationYear(2027);
+    store.togglePlannedDate('2027-01-04');
+    store.setVacationYear(2028);
+    store.togglePlannedDate('2028-01-03');
+
+    store.requestResetPlanForCurrentYear();
+    expect(store.pendingConfirm()?.title).toContain('Reset 2028 plan');
+    store.resolveConfirm(true);
+
+    expect(store.plannedEntries()).toHaveLength(0);
+    store.setVacationYear(2027);
+    expect(store.plannedEntries()).toHaveLength(1);
+  });
+
+  it('updates meta[name="color-scheme"] cleanly for light, dark, and system themes', () => {
+    const fixture = TestBed.createComponent(App);
+    const store = TestBed.inject(PlannerStoreService);
+    fixture.detectChanges();
+
+    store.setTheme('light');
+    fixture.detectChanges();
+    expect(document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]')?.content).toBe(
+      'light',
+    );
+
+    store.setTheme('dark');
+    fixture.detectChanges();
+    expect(document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]')?.content).toBe(
+      'dark',
+    );
+
+    store.setTheme('system');
+    fixture.detectChanges();
+    expect(document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]')?.content).toBe(
+      'light dark',
+    );
+  });
+
+  it('deduplicates long-weekend suggestions to one best option per holiday', () => {
+    const store = TestBed.inject(PlannerStoreService);
+    store.setVacationYear(2027);
+    const suggestions = store.bridgeSuggestions();
+    const holidayDates = suggestions.map((s) => s.holidayDate);
+    expect(new Set(holidayDates).size).toBe(holidayDates.length);
+  });
+
+  it('positions overlapping weekly timed events proportionally and side-by-side', () => {
+    const positioned = layoutDayTimedEvents(
+      [
+        {
+          id: 'a',
+          title: 'Deep work',
+          date: '2027-01-04',
+          categoryId: 'work',
+          allDay: false,
+          start: '09:00',
+          duration: 120,
+          notes: '',
+          repeat: 'none',
+          displayStart: '09:00',
+          displayDuration: 120,
+          occurrenceDate: '2027-01-04',
+          occurrenceKey: 'a',
+        },
+        {
+          id: 'b',
+          title: 'Standup',
+          date: '2027-01-04',
+          categoryId: 'work',
+          allDay: false,
+          start: '10:00',
+          duration: 60,
+          notes: '',
+          repeat: 'none',
+          displayStart: '10:00',
+          displayDuration: 60,
+          occurrenceDate: '2027-01-04',
+          occurrenceKey: 'b',
+        },
+      ],
+      WEEK_HOUR_HEIGHT,
+    );
+
+    expect(positioned).toHaveLength(2);
+    expect(positioned[0].topPx).toBe(9 * WEEK_HOUR_HEIGHT);
+    expect(positioned[0].heightPx).toBe(2 * WEEK_HOUR_HEIGHT - 2);
+    expect(positioned[0].columnCount).toBe(2);
+    expect(positioned[0].leftPercent).toBe(0);
+    expect(positioned[1].topPx).toBe(10 * WEEK_HOUR_HEIGHT);
+    expect(positioned[1].heightPx).toBe(WEEK_HOUR_HEIGHT - 2);
+    expect(positioned[1].leftPercent).toBe(50);
+    expect(positioned[1].widthPercent).toBe(50);
+  });
+
+  it('opens the event dialog pre-filled with the clicked hour slot in week view', async () => {
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    const compiled = fixture.nativeElement as HTMLElement;
+    const dialog = compiled.querySelector<HTMLDialogElement>('app-event-dialog dialog.app-dialog');
+    if (dialog) {
+      dialog.showModal = () => dialog.setAttribute('open', '');
+      dialog.close = () => dialog.removeAttribute('open');
+    }
+
+    compiled.querySelector<HTMLButtonElement>('.view-switcher button:nth-child(2)')?.click();
+    fixture.detectChanges();
+
+    const slot = compiled.querySelector<HTMLButtonElement>(
+      '.week-day-column .week-hour-slot[data-hour="14"]',
+    );
+    expect(slot).not.toBeNull();
+    slot?.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const startInput = compiled.querySelector<HTMLInputElement>('input[name="eventStart"]');
+    expect(startInput?.value).toBe('14:00');
+  });
+});
