@@ -2151,7 +2151,6 @@ dialog.confirm-dialog {
 .form-field > input,
 .form-field > select,
 .form-field > textarea {
-  display: block;
   width: 100%;
   min-width: 0;
   max-width: 100%;
