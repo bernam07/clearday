@@ -114,13 +114,20 @@ textarea {
   outline-offset: 2px;
 }
 
-/* Auth Gate */
+/* Auth Gate & Session Splash */
 .auth-stage {
   min-height: 100dvh;
   display: grid;
   place-items: center;
   padding: 24px;
   background: var(--canvas);
+}
+
+.auth-splash-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  opacity: 0.85;
 }
 
 .auth-glass {

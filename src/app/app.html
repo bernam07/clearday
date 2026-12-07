@@ -1,4 +1,11 @@
-@if (store.showAuthGate()) {
+@if (store.isCheckingAuth()) {
+  <main class="auth-stage auth-splash" aria-busy="true" aria-label="Loading ClearDay">
+    <div class="auth-splash-mark">
+      <img class="brand-mark brand-mark-lg" src="icon.svg" alt="" width="44" height="44" />
+      <span class="auth-wordmark">ClearDay</span>
+    </div>
+  </main>
+} @else if (store.showAuthGate()) {
   <app-auth-gate />
 } @else {
   <main class="app-shell">

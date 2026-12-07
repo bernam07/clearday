@@ -1,5 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { App } from './app';
+import { FirebaseService } from './core/services/firebase.service';
 import { PlannerStoreService } from './core/services/planner-store.service';
 import { eventOccurrencesForDate } from './core/utils/recurrence.utils';
 import { WEEK_HOUR_HEIGHT, layoutDayTimedEvents } from './core/utils/week-layout.utils';
@@ -488,5 +489,25 @@ describe('App', () => {
 
     const startInput = compiled.querySelector<HTMLInputElement>('input[name="eventStart"]');
     expect(startInput?.value).toBe('14:00');
+  });
+
+  it('does not leak the calendar UI while Firebase auth state is still resolving', () => {
+    const firebase = TestBed.inject(FirebaseService);
+    (firebase as { isConfigured: boolean }).isConfigured = true;
+    firebase.authReady.set(false);
+    firebase.user.set(null);
+
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    const compiled = fixture.nativeElement as HTMLElement;
+
+    expect(compiled.querySelector('.auth-splash')).not.toBeNull();
+    expect(compiled.querySelector('.app-shell')).toBeNull();
+
+    firebase.authReady.set(true);
+    fixture.detectChanges();
+
+    expect(compiled.querySelector('app-auth-gate')).not.toBeNull();
+    expect(compiled.querySelector('.app-shell')).toBeNull();
   });
 });

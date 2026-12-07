@@ -84,7 +84,7 @@ export class App {
 
   @HostListener('window:keydown', ['$event'])
   protected handleKeyboardShortcut(event: KeyboardEvent): void {
-    if (this.store.showAuthGate()) return;
+    if (this.store.isCheckingAuth() || this.store.showAuthGate()) return;
     const target = event.target as HTMLElement | null;
     if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) {
       return;

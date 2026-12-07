@@ -115,6 +115,13 @@ export class PlannerStoreService {
     municipalHoliday: this.municipalHoliday(),
   }));
 
+  readonly isCheckingAuth = computed(
+    () =>
+      this.firebase.isConfigured &&
+      !this.firebase.authReady() &&
+      !this.localModeEnabled(),
+  );
+
   readonly showAuthGate = computed(
     () =>
       this.firebase.isConfigured &&
