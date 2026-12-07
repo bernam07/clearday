@@ -2,13 +2,10 @@ import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
-  ElementRef,
   computed,
-  effect,
   inject,
   output,
   signal,
-  viewChild,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import {
@@ -27,9 +24,11 @@ import {
 } from '../../core/utils/date.utils';
 import {
   PositionedWeekEvent,
-  WEEK_HOURS,
+  WEEK_DEFAULT_END_HOUR,
+  WEEK_DEFAULT_START_HOUR,
   WEEK_HOUR_HEIGHT,
   layoutDayTimedEvents,
+  timeToMinutes,
 } from '../../core/utils/week-layout.utils';
 
 interface WeekColumnViewModel {
@@ -212,139 +211,144 @@ interface WeekColumnViewModel {
           </section>
         } @else if (store.calendarView() === 'week') {
           <section class="month-card week-timeline-card" aria-label="Week view">
-            <div #weekScroll class="week-timeline-scroll">
-              <div class="week-timeline-inner">
-                <div class="week-sticky-top">
-                  <div class="week-header-row">
-                    <div class="week-gutter-header" aria-hidden="true"></div>
-                    @for (col of weekColumns(); track col.date) {
-                      <button
-                        type="button"
-                        class="week-day-header"
-                        [class.is-today]="col.isToday"
-                        [class.is-selected]="col.isSelected"
-                        [class.is-weekend]="col.isWeekend"
-                        [attr.aria-label]="col.ariaLabel"
-                        (click)="store.selectDate(col.date)"
-                      >
-                        <span class="week-header-dow">{{ col.weekday }}</span>
-                        <span class="week-header-num">{{ col.day }}</span>
-                      </button>
-                    }
-                  </div>
-
-                  <div class="week-allday-row" aria-label="All-day events">
-                    <div class="week-gutter-label">All day</div>
-                    @for (col of weekColumns(); track col.date) {
-                      <div
-                        class="week-allday-cell"
-                        [class.is-weekend]="col.isWeekend"
-                        [class.is-selected]="col.isSelected"
-                        (click)="store.selectDate(col.date)"
-                      >
-                        @for (event of col.allDayEvents; track event.occurrenceKey) {
-                          @if (event.isHoliday || event.sourcePlanDate) {
-                            <span
-                              class="event-chip"
-                              [class.holiday-chip]="event.isHoliday"
-                              [style.--category-color]="store.categoryById(event.categoryId).color"
-                              [title]="event.title"
-                            >
-                              {{ event.title }}
-                            </span>
-                          } @else {
-                            <button
-                              type="button"
-                              class="event-chip"
-                              [style.--category-color]="store.categoryById(event.categoryId).color"
-                              [title]="event.title"
-                              (click)="onChipClick($event, event)"
-                            >
-                              {{ event.repeat !== 'none' ? '↻ ' : '' }}{{ event.title }}
-                            </button>
-                          }
-                        }
-                      </div>
-                    }
-                  </div>
+            <div class="week-sticky-top">
+              <div class="week-header-row">
+                <div class="week-gutter-header">
+                  <button
+                    type="button"
+                    class="week-hours-toggle"
+                    [class.is-active]="effectiveFullDay()"
+                    [attr.aria-pressed]="effectiveFullDay()"
+                    [title]="effectiveFullDay() ? 'Show 07:00–22:00' : 'Show full 24 hours'"
+                    (click)="toggleFullDayHours()"
+                  >
+                    {{ effectiveFullDay() ? '24h' : 'Day' }}
+                  </button>
                 </div>
+                @for (col of weekColumns(); track col.date) {
+                  <button
+                    type="button"
+                    class="week-day-header"
+                    [class.is-today]="col.isToday"
+                    [class.is-selected]="col.isSelected"
+                    [class.is-weekend]="col.isWeekend"
+                    [attr.aria-label]="col.ariaLabel"
+                    (click)="store.selectDate(col.date)"
+                  >
+                    <span class="week-header-dow">{{ col.weekday }}</span>
+                    <span class="week-header-num">{{ col.day }}</span>
+                  </button>
+                }
+              </div>
 
-                <div
-                  class="week-body-grid week-grid"
-                  [style.--hour-height.px]="hourHeight"
-                  [style.height.px]="totalTimelineHeight"
-                >
-                  <div class="week-time-axis" aria-hidden="true">
-                    @for (hour of hours; track hour) {
-                      <div class="week-time-label" [style.height.px]="hourHeight">
-                        <span>{{ hour === 0 ? '' : formatHourLabel(hour) }}</span>
-                      </div>
-                    }
-                  </div>
-
+              @if (weekHasAllDayEvents()) {
+                <div class="week-allday-row" aria-label="All-day events">
+                  <div class="week-gutter-label">All day</div>
                   @for (col of weekColumns(); track col.date) {
                     <div
-                      class="week-day-column month-cell"
-                      [class.is-today]="col.isToday"
-                      [class.is-selected]="col.isSelected"
+                      class="week-allday-cell"
                       [class.is-weekend]="col.isWeekend"
-                      [attr.data-date]="col.date"
+                      [class.is-selected]="col.isSelected"
+                      (click)="store.selectDate(col.date)"
                     >
-                      @for (hour of hours; track hour) {
-                        <button
-                          type="button"
-                          class="week-hour-slot"
-                          [style.height.px]="hourHeight"
-                          [attr.data-hour]="hour"
-                          [attr.aria-label]="'Add event on ' + col.ariaLabel + ' at ' + formatHourLabel(hour)"
-                          (click)="onHourSlotClick(col.date, hour)"
-                        >
-                          <span class="week-slot-hint" aria-hidden="true">
-                            + {{ formatHourLabel(hour) }}
+                      @for (event of col.allDayEvents; track event.occurrenceKey) {
+                        @if (event.isHoliday || event.sourcePlanDate) {
+                          <span
+                            class="event-chip"
+                            [class.holiday-chip]="event.isHoliday"
+                            [style.--category-color]="store.categoryById(event.categoryId).color"
+                            [title]="event.title"
+                          >
+                            {{ event.title }}
                           </span>
-                        </button>
-                      }
-
-                      @if (col.isToday) {
-                        <div
-                          class="week-now-line"
-                          [style.top.px]="nowLineTopPx()"
-                          aria-hidden="true"
-                        >
-                          <i></i>
-                        </div>
-                      }
-
-                      <div class="week-events-layer">
-                        @for (item of col.timedEvents; track item.event.occurrenceKey) {
+                        } @else {
                           <button
                             type="button"
-                            class="week-event-block"
-                            [class.is-compact]="item.compact"
-                            [style.--category-color]="store.categoryById(item.event.categoryId).color"
-                            [style.top.px]="item.topPx"
-                            [style.height.px]="item.heightPx"
-                            [style.left.%]="item.leftPercent"
-                            [style.width.%]="item.widthPercent"
-                            [title]="item.event.title + ' (' + formatEventTime(item.event) + ')'"
-                            (click)="onChipClick($event, item.event)"
+                            class="event-chip"
+                            [style.--category-color]="store.categoryById(event.categoryId).color"
+                            [title]="event.title"
+                            (click)="onChipClick($event, event)"
                           >
-                            <span class="week-event-title">
-                              {{ item.event.repeat !== 'none' ? '↻ ' : '' }}{{ item.event.title }}
-                            </span>
-                            @if (!item.compact) {
-                              <span class="week-event-time">{{ formatEventTime(item.event) }}</span>
-                            }
-                            @if (item.showNotes) {
-                              <span class="week-event-notes">{{ item.event.notes }}</span>
-                            }
+                            {{ event.repeat !== 'none' ? '↻ ' : '' }}{{ event.title }}
                           </button>
                         }
-                      </div>
+                      }
                     </div>
                   }
                 </div>
+              }
+            </div>
+
+            <div
+              class="week-body-grid week-grid"
+              [style.--hour-height.px]="hourHeight"
+              [style.height.px]="visibleTimelineHeight()"
+            >
+              <div class="week-time-axis" aria-hidden="true">
+                @for (hour of visibleHours(); track hour) {
+                  <div class="week-time-label" [style.height.px]="hourHeight">
+                    <span>{{ hour === visibleStartHour() ? '' : formatHourLabel(hour) }}</span>
+                  </div>
+                }
               </div>
+
+              @for (col of weekColumns(); track col.date) {
+                <div
+                  class="week-day-column month-cell"
+                  [class.is-today]="col.isToday"
+                  [class.is-selected]="col.isSelected"
+                  [class.is-weekend]="col.isWeekend"
+                  [attr.data-date]="col.date"
+                >
+                  @for (hour of visibleHours(); track hour) {
+                    <button
+                      type="button"
+                      class="week-hour-slot"
+                      [style.height.px]="hourHeight"
+                      [attr.data-hour]="hour"
+                      [attr.aria-label]="'Add event on ' + col.ariaLabel + ' at ' + formatHourLabel(hour)"
+                      (click)="onHourSlotClick(col.date, hour)"
+                    ></button>
+                  }
+
+                  @if (col.isToday && showNowLine()) {
+                    <div
+                      class="week-now-line"
+                      [style.top.px]="nowLineTopPx()"
+                      aria-hidden="true"
+                    >
+                      <i></i>
+                    </div>
+                  }
+
+                  <div class="week-events-layer">
+                    @for (item of col.timedEvents; track item.event.occurrenceKey) {
+                      <button
+                        type="button"
+                        class="week-event-block"
+                        [class.is-compact]="item.compact"
+                        [style.--category-color]="store.categoryById(item.event.categoryId).color"
+                        [style.top.px]="item.topPx"
+                        [style.height.px]="item.heightPx"
+                        [style.left.%]="item.leftPercent"
+                        [style.width.%]="item.widthPercent"
+                        [title]="item.event.title + ' (' + formatEventTime(item.event) + ')'"
+                        (click)="onChipClick($event, item.event)"
+                      >
+                        <span class="week-event-title">
+                          {{ item.event.repeat !== 'none' ? '↻ ' : '' }}{{ item.event.title }}
+                        </span>
+                        @if (!item.compact) {
+                          <span class="week-event-time">{{ formatEventTime(item.event) }}</span>
+                        }
+                        @if (item.showNotes) {
+                          <span class="week-event-notes">{{ item.event.notes }}</span>
+                        }
+                      </button>
+                    }
+                  </div>
+                </div>
+              }
             </div>
           </section>
         } @else {
@@ -510,28 +514,70 @@ export class CalendarViewComponent {
   private readonly destroyRef = inject(DestroyRef);
 
   protected readonly weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-  protected readonly hours = WEEK_HOURS;
   protected readonly hourHeight = WEEK_HOUR_HEIGHT;
-  protected readonly totalTimelineHeight = 24 * WEEK_HOUR_HEIGHT;
 
-  private readonly weekScroll = viewChild<ElementRef<HTMLElement>>('weekScroll');
   private readonly nowMinutes = signal(this.currentMinutesOfDay());
+  protected readonly showFullDay = signal(false);
 
   readonly newEvent = output<{ date: string; start?: string }>();
   readonly editEvent = output<CalendarEvent>();
   readonly openCategories = output<void>();
 
+  protected readonly hasOffHoursWeekEvent = computed(() => {
+    for (const cell of this.store.weekCells()) {
+      for (const ev of this.store.eventsForDate(cell.date)) {
+        if (ev.allDay || !ev.displayStart) continue;
+        const startMin = timeToMinutes(ev.displayStart);
+        const endMin = startMin + ev.displayDuration;
+        if (startMin < WEEK_DEFAULT_START_HOUR * 60 || endMin > WEEK_DEFAULT_END_HOUR * 60) {
+          return true;
+        }
+      }
+    }
+    return false;
+  });
+
+  protected readonly effectiveFullDay = computed(
+    () => this.showFullDay() || this.hasOffHoursWeekEvent(),
+  );
+
+  protected readonly visibleStartHour = computed(() =>
+    this.effectiveFullDay() ? 0 : WEEK_DEFAULT_START_HOUR,
+  );
+
+  protected readonly visibleEndHour = computed(() =>
+    this.effectiveFullDay() ? 24 : WEEK_DEFAULT_END_HOUR,
+  );
+
+  protected readonly visibleHours = computed(() => {
+    const start = this.visibleStartHour();
+    const end = this.visibleEndHour();
+    return Array.from({ length: end - start }, (_, index) => start + index);
+  });
+
+  protected readonly visibleTimelineHeight = computed(
+    () => this.visibleHours().length * this.hourHeight,
+  );
+
+  protected readonly showNowLine = computed(() => {
+    const minutes = this.nowMinutes();
+    return (
+      minutes >= this.visibleStartHour() * 60 && minutes <= this.visibleEndHour() * 60
+    );
+  });
+
   protected readonly nowLineTopPx = computed(
-    () => (this.nowMinutes() / 60) * this.hourHeight,
+    () => ((this.nowMinutes() - this.visibleStartHour() * 60) / 60) * this.hourHeight,
   );
 
   protected readonly weekColumns = computed<WeekColumnViewModel[]>(() => {
     const todayKey = localDateKey(new Date());
     const selected = this.store.selectedDate();
+    const startHour = this.visibleStartHour();
     return this.store.weekCells().map((cell, index) => {
       const dayEvents = this.store.eventsForDate(cell.date);
       const allDayEvents = dayEvents.filter((event) => event.allDay);
-      const timedEvents = layoutDayTimedEvents(dayEvents, this.hourHeight);
+      const timedEvents = layoutDayTimedEvents(dayEvents, this.hourHeight, startHour);
       return {
         date: cell.date,
         day: cell.day,
@@ -546,25 +592,21 @@ export class CalendarViewComponent {
     });
   });
 
-  constructor() {
-    effect(() => {
-      if (this.store.calendarView() === 'week') {
-        const container = this.weekScroll()?.nativeElement;
-        if (container) {
-          queueMicrotask(() => {
-            // Scroll smoothly to ~07:30 so the workday (08:00-18:00) is immediately visible
-            container.scrollTop = Math.round(7.5 * this.hourHeight);
-          });
-        }
-      }
-    });
+  protected readonly weekHasAllDayEvents = computed(() =>
+    this.weekColumns().some((col) => col.allDayEvents.length > 0),
+  );
 
+  constructor() {
     if (typeof window !== 'undefined') {
       const interval = window.setInterval(() => {
         this.nowMinutes.set(this.currentMinutesOfDay());
       }, 60_000);
       this.destroyRef.onDestroy(() => window.clearInterval(interval));
     }
+  }
+
+  protected toggleFullDayHours(): void {
+    this.showFullDay.update((current) => !current);
   }
 
   protected isToday(date: string): boolean {

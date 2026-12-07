@@ -1,6 +1,8 @@
 import type { CalendarEventOccurrence } from '../models/calendar.models';
 
-export const WEEK_HOUR_HEIGHT = 56; // px per hour
+export const WEEK_HOUR_HEIGHT = 46; // px per hour (calm, fits workday comfortably)
+export const WEEK_DEFAULT_START_HOUR = 7;
+export const WEEK_DEFAULT_END_HOUR = 22;
 export const WEEK_HOURS = Array.from({ length: 24 }, (_, hour) => hour);
 
 export interface PositionedWeekEvent {
@@ -30,6 +32,7 @@ export function timeToMinutes(time: string): number {
 export function layoutDayTimedEvents(
   occurrences: CalendarEventOccurrence[],
   hourHeight = WEEK_HOUR_HEIGHT,
+  startHour = 0,
 ): PositionedWeekEvent[] {
   const timed = occurrences
     .filter((occ) => !occ.allDay && occ.displayDuration > 0 && occ.displayStart)
@@ -82,11 +85,13 @@ export function layoutDayTimedEvents(
     const columnCount = Math.max(1, columnEnds.length);
     const widthPercent = 100 / columnCount;
 
+    const offsetMinutes = startHour * 60;
+
     for (const { item, col } of assigned) {
       const durationMinutes = item.endMinutes - item.startMinutes;
-      const topPx = (item.startMinutes / 60) * hourHeight;
+      const topPx = ((item.startMinutes - offsetMinutes) / 60) * hourHeight;
       const rawHeight = (durationMinutes / 60) * hourHeight;
-      const heightPx = Math.max(24, rawHeight - 2);
+      const heightPx = Math.max(22, rawHeight - 2);
 
       positioned.push({
         event: item.event,

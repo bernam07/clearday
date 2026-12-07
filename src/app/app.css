@@ -785,25 +785,12 @@ button.event-chip:hover {
   font-weight: 600;
 }
 
-/* Teams-style Weekly Hourly Timeline */
+/* Teams-style Weekly Hourly Timeline — calm, grounded, zero 2D wobble */
 .week-timeline-card {
   overflow: hidden;
 }
 
-.week-timeline-scroll {
-  max-height: min(680px, calc(100dvh - 210px));
-  overflow: auto;
-  overscroll-behavior: contain;
-}
-
-.week-timeline-inner {
-  min-width: 720px;
-}
-
 .week-sticky-top {
-  position: sticky;
-  top: 0;
-  z-index: 10;
   background: var(--surface-solid);
   border-bottom: 1px solid var(--line-strong);
 }
@@ -812,12 +799,33 @@ button.event-chip:hover {
 .week-allday-row,
 .week-body-grid {
   display: grid;
-  grid-template-columns: 58px repeat(7, minmax(0, 1fr));
+  grid-template-columns: 52px repeat(7, minmax(0, 1fr));
 }
 
 .week-gutter-header {
+  display: grid;
+  place-items: center;
   border-right: 1px solid var(--line);
   background: var(--surface-alt);
+}
+
+.week-hours-toggle {
+  padding: 3px 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.week-hours-toggle:hover,
+.week-hours-toggle.is-active {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
 }
 
 .week-day-header {
@@ -967,10 +975,8 @@ button.event-chip:hover {
 .week-hour-slot {
   position: relative;
   width: 100%;
-  display: flex;
-  align-items: flex-start;
-  justify-content: flex-start;
-  padding: 3px 5px;
+  display: block;
+  padding: 0;
   border: 0;
   border-bottom: 1px solid var(--line);
   background: transparent;
@@ -983,26 +989,12 @@ button.event-chip:hover {
   right: 0;
   bottom: 50%;
   left: 0;
-  border-top: 1px dashed color-mix(in srgb, var(--line) 55%, transparent);
+  border-top: 1px dashed color-mix(in srgb, var(--line) 48%, transparent);
   pointer-events: none;
 }
 
 .week-hour-slot:hover {
-  background: var(--surface-selected);
-}
-
-.week-slot-hint {
-  opacity: 0;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 600;
-  color: var(--accent);
-  pointer-events: none;
-}
-
-.week-hour-slot:hover .week-slot-hint,
-.week-hour-slot:focus-visible .week-slot-hint {
-  opacity: 0.9;
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
 }
 
 .week-now-line {
@@ -2437,6 +2429,21 @@ dialog.confirm-dialog {
 
   .calendar-layout {
     grid-template-columns: 1fr;
+  }
+
+  /* On mobile, focus the selected day cleanly instead of 2D diagonal scrolling across 7 narrow columns */
+  .week-body-grid,
+  .week-allday-row {
+    grid-template-columns: 48px minmax(0, 1fr);
+  }
+
+  .week-allday-cell:not(.is-selected),
+  .week-day-column:not(.is-selected) {
+    display: none;
+  }
+
+  .week-day-column.is-selected {
+    border-right: 0;
   }
 
   .month-cell {
