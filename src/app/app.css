@@ -1307,16 +1307,28 @@ button.agenda-event:hover {
 }
 
 .year-picker select {
+  appearance: none;
+  -webkit-appearance: none;
   min-height: 38px;
-  padding: 0 14px;
+  padding: 8px 34px 8px 14px;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-pill);
-  background: var(--surface);
+  background-color: var(--surface);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M4 6l4 4 4-4' stroke='%237a8da3' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  background-size: 14px 14px;
   color: var(--ink);
   font-family: var(--font-mono);
   font-size: 14px;
   font-weight: 600;
+  line-height: 20px;
   cursor: pointer;
+}
+
+.year-picker select option {
+  background: var(--surface-solid);
+  color: var(--ink);
 }
 
 /* Unified Allowance Ledger */
@@ -2122,22 +2134,34 @@ dialog.confirm-dialog {
   width: 100%;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-control);
-  outline: none;
-  background: var(--surface-input);
+  background-color: var(--surface-input);
   color: var(--ink);
   font-size: 14px;
   font-weight: 450;
 }
 
-.form-field > input,
-.form-field > select {
+.form-field > input {
   height: 40px;
   padding: 0 11px;
   line-height: normal;
 }
 
 .form-field > select {
+  appearance: none;
+  -webkit-appearance: none;
+  min-height: 40px;
+  padding: 9px 34px 9px 11px;
+  line-height: 20px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M4 6l4 4 4-4' stroke='%237a8da3' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 11px center;
+  background-size: 14px 14px;
   cursor: pointer;
+}
+
+.form-field > select option {
+  background: var(--surface-solid);
+  color: var(--ink);
 }
 
 .form-field > textarea {
@@ -2151,6 +2175,13 @@ dialog.confirm-dialog {
 .form-field > select:focus,
 .form-field > textarea:focus {
   border-color: var(--accent);
+}
+
+.form-field > input:focus-visible,
+.form-field > select:focus-visible,
+.form-field > textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .form-row {
@@ -2544,10 +2575,16 @@ dialog.confirm-dialog {
     height: 34px;
   }
 
-  .form-field > input,
-  .form-field > select {
+  .form-field > input {
     height: 44px;
     font-size: 16px;
+  }
+
+  .form-field > select {
+    min-height: 44px;
+    padding: 10px 36px 10px 12px;
+    font-size: 16px;
+    line-height: 22px;
   }
 
   .form-field > textarea {
