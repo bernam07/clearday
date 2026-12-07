@@ -23,7 +23,7 @@ import { handleDialogBackdropClick } from '../../core/utils/dialog.utils';
       (close)="onNativeClose()"
       (click)="onBackdropClick($event)"
     >
-      <form class="dialog-body" (ngSubmit)="close()">
+      <form class="dialog-body dialog-form" (ngSubmit)="close()">
         <div class="dialog-heading">
           <div>
             <h2 id="category-dialog-title">Manage calendars</h2>
@@ -32,78 +32,80 @@ import { handleDialogBackdropClick } from '../../core/utils/dialog.utils';
           <button class="icon-button" type="button" aria-label="Close" (click)="close()">×</button>
         </div>
 
-        <div class="category-editor-list">
-          @for (category of store.categories(); track category.id) {
-            <div
-              class="category-editor-row"
-              [class.is-dragging]="draggingId() === category.id"
-              [draggable]="!category.locked"
-              (dragstart)="startDrag(category.id)"
-              (dragover)="$event.preventDefault()"
-              (drop)="dropOn(category.id)"
-              (dragend)="stopDrag()"
-            >
-              <span
-                class="drag-handle"
-                [title]="category.locked ? 'System calendar' : 'Drag to reorder'"
+        <div class="dialog-scroll">
+          <div class="category-editor-list">
+            @for (category of store.categories(); track category.id) {
+              <div
+                class="category-editor-row"
+                [class.is-dragging]="draggingId() === category.id"
+                [draggable]="!category.locked"
+                (dragstart)="startDrag(category.id)"
+                (dragover)="$event.preventDefault()"
+                (drop)="dropOn(category.id)"
+                (dragend)="stopDrag()"
               >
-                {{ category.locked ? '·' : '⠿' }}
-              </span>
-              <input
-                type="color"
-                [ngModel]="category.color"
-                (ngModelChange)="store.updateCategoryColor(category.id, $event)"
-                [name]="'color-' + category.id"
-                [attr.aria-label]="'Color for ' + category.name"
-              />
+                <span
+                  class="drag-handle"
+                  [title]="category.locked ? 'System calendar' : 'Drag to reorder'"
+                >
+                  {{ category.locked ? '·' : '⠿' }}
+                </span>
+                <input
+                  type="color"
+                  [value]="category.color"
+                  (change)="store.updateCategoryColor(category.id, $any($event.target).value)"
+                  [name]="'color-' + category.id"
+                  [attr.aria-label]="'Color for ' + category.name"
+                />
+                <input
+                  type="text"
+                  [value]="category.name"
+                  (change)="store.updateCategoryName(category.id, $any($event.target).value)"
+                  [name]="'name-' + category.id"
+                  maxlength="30"
+                  [attr.aria-label]="'Name of ' + category.name"
+                />
+                <button
+                  class="remove-category"
+                  type="button"
+                  [disabled]="category.locked"
+                  [attr.aria-label]="'Delete category ' + category.name"
+                  (click)="deleteCategory(category.id)"
+                >
+                  ×
+                </button>
+              </div>
+            }
+          </div>
+
+          <div class="category-add-row">
+            <label class="form-field">
+              New calendar
               <input
                 type="text"
-                [ngModel]="category.name"
-                (ngModelChange)="store.updateCategoryName(category.id, $event)"
-                [name]="'name-' + category.id"
+                name="newCategoryName"
                 maxlength="30"
-                [attr.aria-label]="'Name of ' + category.name"
+                placeholder="Health, Side project…"
+                [ngModel]="newName()"
+                (ngModelChange)="newName.set($event)"
               />
-              <button
-                class="remove-category"
-                type="button"
-                [disabled]="category.locked"
-                [attr.aria-label]="'Delete category ' + category.name"
-                (click)="deleteCategory(category.id)"
-              >
-                ×
-              </button>
-            </div>
+            </label>
+            <label class="form-field color-field">
+              Color
+              <input
+                type="color"
+                name="newCategoryColor"
+                [ngModel]="newColor()"
+                (ngModelChange)="newColor.set($event)"
+              />
+            </label>
+            <button class="secondary-button" type="button" (click)="addCategory()">Add</button>
+          </div>
+
+          @if (formError()) {
+            <p class="form-error" role="alert">{{ formError() }}</p>
           }
         </div>
-
-        <div class="category-add-row">
-          <label class="form-field">
-            New calendar
-            <input
-              type="text"
-              name="newCategoryName"
-              maxlength="30"
-              placeholder="Health, Side project…"
-              [ngModel]="newName()"
-              (ngModelChange)="newName.set($event)"
-            />
-          </label>
-          <label class="form-field color-field">
-            Color
-            <input
-              type="color"
-              name="newCategoryColor"
-              [ngModel]="newColor()"
-              (ngModelChange)="newColor.set($event)"
-            />
-          </label>
-          <button class="secondary-button" type="button" (click)="addCategory()">Add</button>
-        </div>
-
-        @if (formError()) {
-          <p class="form-error" role="alert">{{ formError() }}</p>
-        }
 
         <div class="dialog-actions">
           <span></span>

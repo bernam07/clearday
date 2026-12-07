@@ -171,45 +171,70 @@ export class FirebaseService {
   async saveSettings(uid: string, settings: AppSettings): Promise<void> {
     if (!this.db) return;
     this.syncState.set('syncing');
-    await setDoc(
-      doc(this.db, 'users', uid, 'settings', 'app'),
-      this.serializeSettings(settings),
-    );
-    this.syncState.set('synced');
+    try {
+      await setDoc(
+        doc(this.db, 'users', uid, 'settings', 'app'),
+        this.serializeSettings(settings),
+      );
+      this.syncState.set('synced');
+    } catch (error) {
+      this.syncState.set('error');
+      throw error;
+    }
   }
 
   async saveEvent(uid: string, event: CalendarEvent): Promise<void> {
     if (!this.db) return;
     this.syncState.set('syncing');
-    await setDoc(
-      doc(this.db, 'users', uid, 'events', event.id),
-      this.serializeEvent(event),
-    );
-    this.syncState.set('synced');
+    try {
+      await setDoc(
+        doc(this.db, 'users', uid, 'events', event.id),
+        this.serializeEvent(event),
+      );
+      this.syncState.set('synced');
+    } catch (error) {
+      this.syncState.set('error');
+      throw error;
+    }
   }
 
   async deleteEvent(uid: string, eventId: string): Promise<void> {
     if (!this.db) return;
     this.syncState.set('syncing');
-    await deleteDoc(doc(this.db, 'users', uid, 'events', eventId));
-    this.syncState.set('synced');
+    try {
+      await deleteDoc(doc(this.db, 'users', uid, 'events', eventId));
+      this.syncState.set('synced');
+    } catch (error) {
+      this.syncState.set('error');
+      throw error;
+    }
   }
 
   async savePlannedDay(uid: string, day: PlannedDay): Promise<void> {
     if (!this.db) return;
     this.syncState.set('syncing');
-    await setDoc(
-      doc(this.db, 'users', uid, 'plannedDays', day.date),
-      this.serializePlannedDay(day),
-    );
-    this.syncState.set('synced');
+    try {
+      await setDoc(
+        doc(this.db, 'users', uid, 'plannedDays', day.date),
+        this.serializePlannedDay(day),
+      );
+      this.syncState.set('synced');
+    } catch (error) {
+      this.syncState.set('error');
+      throw error;
+    }
   }
 
   async deletePlannedDay(uid: string, dateKey: string): Promise<void> {
     if (!this.db) return;
     this.syncState.set('syncing');
-    await deleteDoc(doc(this.db, 'users', uid, 'plannedDays', dateKey));
-    this.syncState.set('synced');
+    try {
+      await deleteDoc(doc(this.db, 'users', uid, 'plannedDays', dateKey));
+      this.syncState.set('synced');
+    } catch (error) {
+      this.syncState.set('error');
+      throw error;
+    }
   }
 
   async applyBatch(uid: string, ops: BatchSyncOperations): Promise<void> {
@@ -239,15 +264,20 @@ export class FirebaseService {
     if (actions.length === 0) return;
 
     this.syncState.set('syncing');
-    const CHUNK_SIZE = 400;
-    for (let index = 0; index < actions.length; index += CHUNK_SIZE) {
-      const batch = writeBatch(db);
-      for (const action of actions.slice(index, index + CHUNK_SIZE)) {
-        action(batch);
+    try {
+      const CHUNK_SIZE = 400;
+      for (let index = 0; index < actions.length; index += CHUNK_SIZE) {
+        const batch = writeBatch(db);
+        for (const action of actions.slice(index, index + CHUNK_SIZE)) {
+          action(batch);
+        }
+        await batch.commit();
       }
-      await batch.commit();
+      this.syncState.set('synced');
+    } catch (error) {
+      this.syncState.set('error');
+      throw error;
     }
-    this.syncState.set('synced');
   }
 
   private serializeSettings(settings: AppSettings): Record<string, unknown> {

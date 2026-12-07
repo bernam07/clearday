@@ -1,7 +1,7 @@
 rules_version = '2';
 
 // ===============================================================
-// Assumed Data Model — Plano (Calendar & Vacation Planner)
+// Assumed Data Model — ClearDay (Calendar & Vacation Planner)
 // ===============================================================
 //
 // All user data is strictly private and scoped under /users/{userId}.
@@ -26,7 +26,7 @@ rules_version = '2';
 //      - updatedAt: string (required, ISO 8601 timestamp, 20..40 chars)
 //
 // 2. Collection: /users/{userId}/events/{eventId}
-//    Document ID: client-generated string
+//    Document ID: client-generated string (1..128 chars on create)
 //    Access: Owner-only (request.auth.uid == userId)
 //    Fields:
 //      - title: string (required, 1..80 chars)
@@ -37,7 +37,8 @@ rules_version = '2';
 //      - duration: int (required; 0 if allDay == true, 1..1440 if allDay == false)
 //      - notes: string (required, 0..500 chars)
 //      - repeat: string (required, enum: 'none' | 'daily' | 'weekly' | 'monthly' | 'yearly')
-//      - repeatUntil: string | null (optional; null or YYYY-MM-DD)
+//      - repeatUntil: string | null (optional; absent or null when repeat == 'none';
+//          when repeat != 'none', null or YYYY-MM-DD >= date)
 //      - sourcePlanDate: string | null (optional; null or YYYY-MM-DD)
 //      - createdAt: string (required, immutable on update, ISO 8601 timestamp, 20..40 chars)
 //      - updatedAt: string (required, ISO 8601 timestamp, 20..40 chars)
@@ -122,6 +123,17 @@ service cloud.firestore {
       return !(field in data) ||
         data[field] == null ||
         isValidDateKey(data[field]);
+    }
+
+    // Validate event repeatUntil consistency with repeat rule and event date
+    function isValidEventRepeatUntil(data) {
+      return !('repeatUntil' in data) ||
+        data.repeatUntil == null ||
+        (
+          data.repeat != 'none' &&
+          isValidDateKey(data.repeatUntil) &&
+          data.repeatUntil >= data.date
+        );
     }
 
     // Validate an optional boolean field (when present, must be bool)
@@ -233,7 +245,7 @@ service cloud.firestore {
         validStringLength(data.notes, 0, 500) &&
         data.repeat is string &&
         data.repeat in ['none', 'daily', 'weekly', 'monthly', 'yearly'] &&
-        isValidOptionalNullableDateKey(data, 'repeatUntil') &&
+        isValidEventRepeatUntil(data) &&
         isValidOptionalNullableDateKey(data, 'sourcePlanDate') &&
         isValidIsoTimestamp(data.createdAt) &&
         isValidIsoTimestamp(data.updatedAt);
@@ -291,6 +303,7 @@ service cloud.firestore {
       match /events/{eventId} {
         allow read: if isOwner(userId);
         allow create: if isOwner(userId) &&
+          validStringLength(eventId, 1, 128) &&
           isValidEvent(request.resource.data);
         allow update: if isOwner(userId) &&
           isValidEvent(request.resource.data) &&

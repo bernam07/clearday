@@ -1,7 +1,9 @@
 import { TestBed } from '@angular/core/testing';
 import { App } from './app';
+import { DEFAULT_CATEGORIES, normalizeEvents } from './core/models/calendar.models';
 import { FirebaseService } from './core/services/firebase.service';
 import { PlannerStoreService } from './core/services/planner-store.service';
+import { buildCalendarIcs } from './core/utils/export.utils';
 import { eventOccurrencesForDate } from './core/utils/recurrence.utils';
 import { WEEK_HOUR_HEIGHT, layoutDayTimedEvents } from './core/utils/week-layout.utils';
 
@@ -509,5 +511,92 @@ describe('App', () => {
 
     expect(compiled.querySelector('app-auth-gate')).not.toBeNull();
     expect(compiled.querySelector('.app-shell')).toBeNull();
+  });
+
+  it('clears local storage and in-memory user data on signOut', async () => {
+    const store = TestBed.inject(PlannerStoreService);
+    store.saveEvent({
+      id: 'private-event',
+      title: 'Private medical appointment',
+      date: '2027-02-10',
+      categoryId: 'personal',
+      allDay: false,
+      start: '10:00',
+      duration: 60,
+      notes: '',
+      repeat: 'none',
+    });
+    store.togglePlannedDate('2027-01-04');
+    expect(localStorage.getItem('clearday-calendar-v2')).not.toBeNull();
+
+    await store.signOut();
+
+    expect(store.events()).toHaveLength(0);
+    expect(Object.keys(store.plan())).toHaveLength(0);
+    expect(localStorage.getItem('clearday-calendar-v2')).toBeNull();
+    expect(localStorage.getItem('clearday-local-mode')).toBeNull();
+  });
+
+  it('truncates long vacation notes to 80 chars on synced calendar titles and preserves full note', () => {
+    const store = TestBed.inject(PlannerStoreService);
+    store.setVacationYear(2027);
+    store.togglePlannedDate('2027-01-04');
+    const longNote = 'A'.repeat(110);
+    store.updatePlannedDayNote('2027-01-04', longNote);
+    store.toggleApproval('2027-01-04');
+
+    const synced = store.events().find((e) => e.sourcePlanDate === '2027-01-04');
+    expect(synced).toBeDefined();
+    expect(synced!.title.length).toBe(80);
+    expect(synced!.notes).toBe(longNote);
+  });
+
+  it('sanitizes unsafe IDs, invalid timestamps, and out-of-order repeatUntil in normalizeEvents', () => {
+    const normalized = normalizeEvents([
+      {
+        id: 'bad/id\r\ninject',
+        title: 'Imported event',
+        date: '2027-05-10',
+        categoryId: 'work',
+        allDay: true,
+        start: '',
+        duration: 0,
+        notes: '',
+        repeat: 'weekly',
+        repeatUntil: '2027-05-01',
+        createdAt: 'not-a-timestamp',
+        updatedAt: 'invalid',
+      },
+    ]);
+
+    expect(normalized).toHaveLength(1);
+    expect(normalized[0].id).not.toContain('/');
+    expect(normalized[0].id).not.toMatch(/[\r\n]/);
+    expect(normalized[0].repeatUntil).toBeNull();
+    expect(normalized[0].createdAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+  });
+
+  it('sanitizes ICS UIDs and uses DATE-format UNTIL for recurring all-day events', () => {
+    const ics = buildCalendarIcs(
+      [
+        {
+          id: 'evt-1\r\nSUMMARY:Injected',
+          title: 'Holiday trip',
+          date: '2027-06-01',
+          categoryId: 'vacation',
+          allDay: true,
+          start: '',
+          duration: 0,
+          notes: '',
+          repeat: 'daily',
+          repeatUntil: '2027-06-05',
+        },
+      ],
+      DEFAULT_CATEGORIES,
+    );
+
+    expect(ics).not.toContain('\r\nSUMMARY:Injected');
+    expect(ics).toContain('RRULE:FREQ=DAILY;UNTIL=20270605');
+    expect(ics).not.toContain('UNTIL=20270605T');
   });
 });

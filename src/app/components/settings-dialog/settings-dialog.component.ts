@@ -34,7 +34,7 @@ import {
       aria-labelledby="settings-dialog-title"
       (click)="onBackdropClick($event)"
     >
-      <div class="dialog-body">
+      <div class="dialog-body dialog-form">
         <div class="dialog-heading">
           <div>
             <h2 id="settings-dialog-title">Settings</h2>
@@ -45,123 +45,126 @@ import {
           </button>
         </div>
 
-        <section class="settings-group" aria-labelledby="settings-theme-heading">
-          <h3 id="settings-theme-heading">Appearance</h3>
-          <div class="segmented-control" role="radiogroup" aria-labelledby="settings-theme-heading">
-            <button
-              type="button"
-              role="radio"
-              [class.is-active]="store.theme() === 'system'"
-              [attr.aria-checked]="store.theme() === 'system'"
-              (click)="setTheme('system')"
-            >
-              System ({{ systemSchemeLabel() }})
-            </button>
-            <button
-              type="button"
-              role="radio"
-              [class.is-active]="store.theme() === 'light'"
-              [attr.aria-checked]="store.theme() === 'light'"
-              (click)="setTheme('light')"
-            >
-              Light
-            </button>
-            <button
-              type="button"
-              role="radio"
-              [class.is-active]="store.theme() === 'dark'"
-              [attr.aria-checked]="store.theme() === 'dark'"
-              (click)="setTheme('dark')"
-            >
-              Dark
-            </button>
-          </div>
-        </section>
-
-        <section class="settings-group" aria-labelledby="settings-holidays-heading">
-          <h3 id="settings-holidays-heading">Portugal holidays</h3>
-          <label class="toggle-row">
-            <input
-              type="checkbox"
-              [ngModel]="store.includeCarnival()"
-              (ngModelChange)="store.setIncludeCarnival($event)"
-            />
-            <span>Include Carnival Tuesday as a holiday</span>
-          </label>
-          <label class="form-field compact-field">
-            Municipal holiday
-            <select
-              [ngModel]="selectedMunicipalKey()"
-              (ngModelChange)="onMunicipalChange($event)"
-              aria-label="Municipal holiday"
-            >
-              <option value="">None</option>
-              @for (preset of municipalPresets; track preset.name) {
-                <option [value]="municipalKey(preset)">{{ preset.name }}</option>
-              }
-            </select>
-          </label>
-        </section>
-
-        <section class="settings-group" aria-labelledby="settings-data-heading">
-          <h3 id="settings-data-heading">Export &amp; backup</h3>
-          <div class="settings-action-row">
-            <button class="secondary-button" type="button" (click)="exportIcs()">
-              Export calendar (.ics)
-            </button>
-            <button class="secondary-button" type="button" (click)="exportJson()">
-              Download backup (.json)
-            </button>
-            <button class="secondary-button" type="button" (click)="triggerImport()">
-              Import backup (.json)
-            </button>
-          </div>
-          <input
-            #importInput
-            type="file"
-            accept="application/json,.json"
-            hidden
-            (change)="onImportFileSelected($event)"
-          />
-        </section>
-
-        @if (store.firebase.isConfigured) {
-          <section class="settings-group" aria-labelledby="settings-account-heading">
-            <h3 id="settings-account-heading">Cloud sync</h3>
-            @if (store.firebase.user(); as user) {
-              <div class="account-card">
-                @if (user.photoURL) {
-                  <img
-                    [src]="user.photoURL"
-                    [alt]="user.displayName || 'Account avatar'"
-                    width="34"
-                    height="34"
-                  />
-                }
-                <div class="account-meta">
-                  <strong>{{ user.displayName || 'Google Account' }}</strong>
-                  <span>{{ user.email }}</span>
-                </div>
-                <button class="secondary-button" type="button" (click)="signOut()">Sign out</button>
-              </div>
-            } @else {
-              <div class="account-card">
-                <div class="account-meta">
-                  <strong>Local device mode</strong>
-                  <span>Sign in with Google to sync across devices via Firestore.</span>
-                </div>
-                <button
-                  class="primary-button"
-                  type="button"
-                  [disabled]="signingIn()"
-                  (click)="signIn()"
-                >
-                  {{ signingIn() ? 'Signing in…' : 'Sign in' }}
-                </button>
-              </div>
-            }
+        <div class="dialog-scroll">
+          <section class="settings-group" aria-labelledby="settings-theme-heading">
+            <h3 id="settings-theme-heading">Appearance</h3>
+            <div class="segmented-control" role="radiogroup" aria-labelledby="settings-theme-heading">
+              <button
+                type="button"
+                role="radio"
+                [class.is-active]="store.theme() === 'system'"
+                [attr.aria-checked]="store.theme() === 'system'"
+                (click)="setTheme('system')"
+              >
+                System ({{ systemSchemeLabel() }})
+              </button>
+              <button
+                type="button"
+                role="radio"
+                [class.is-active]="store.theme() === 'light'"
+                [attr.aria-checked]="store.theme() === 'light'"
+                (click)="setTheme('light')"
+              >
+                Light
+              </button>
+              <button
+                type="button"
+                role="radio"
+                [class.is-active]="store.theme() === 'dark'"
+                [attr.aria-checked]="store.theme() === 'dark'"
+                (click)="setTheme('dark')"
+              >
+                Dark
+              </button>
+            </div>
           </section>
-        }
+
+          <section class="settings-group" aria-labelledby="settings-holidays-heading">
+            <h3 id="settings-holidays-heading">Portugal holidays</h3>
+            <label class="toggle-row">
+              <input
+                type="checkbox"
+                [ngModel]="store.includeCarnival()"
+                (ngModelChange)="store.setIncludeCarnival($event)"
+              />
+              <span>Include Carnival Tuesday as a holiday</span>
+            </label>
+            <label class="form-field compact-field">
+              Municipal holiday
+              <select
+                [ngModel]="selectedMunicipalKey()"
+                (ngModelChange)="onMunicipalChange($event)"
+                aria-label="Municipal holiday"
+              >
+                <option value="">None</option>
+                @for (preset of municipalPresets; track preset.name) {
+                  <option [value]="municipalKey(preset)">{{ preset.name }}</option>
+                }
+              </select>
+            </label>
+          </section>
+
+          <section class="settings-group" aria-labelledby="settings-data-heading">
+            <h3 id="settings-data-heading">Export &amp; backup</h3>
+            <div class="settings-action-row">
+              <button class="secondary-button" type="button" (click)="exportIcs()">
+                Export calendar (.ics)
+              </button>
+              <button class="secondary-button" type="button" (click)="exportJson()">
+                Download backup (.json)
+              </button>
+              <button class="secondary-button" type="button" (click)="triggerImport()">
+                Import backup (.json)
+              </button>
+            </div>
+            <input
+              #importInput
+              type="file"
+              accept="application/json,.json"
+              hidden
+              (change)="onImportFileSelected($event)"
+            />
+          </section>
+
+          @if (store.firebase.isConfigured) {
+            <section class="settings-group" aria-labelledby="settings-account-heading">
+              <h3 id="settings-account-heading">Cloud sync</h3>
+              @if (store.firebase.user(); as user) {
+                <div class="account-card">
+                  @if (user.photoURL) {
+                    <img
+                      [src]="user.photoURL"
+                      [alt]="user.displayName || 'Account avatar'"
+                      referrerpolicy="no-referrer"
+                      width="34"
+                      height="34"
+                    />
+                  }
+                  <div class="account-meta">
+                    <strong>{{ user.displayName || 'Google Account' }}</strong>
+                    <span>{{ user.email }}</span>
+                  </div>
+                  <button class="secondary-button" type="button" (click)="signOut()">Sign out</button>
+                </div>
+              } @else {
+                <div class="account-card">
+                  <div class="account-meta">
+                    <strong>Local device mode</strong>
+                    <span>Sign in with Google to sync across devices via Firestore.</span>
+                  </div>
+                  <button
+                    class="primary-button"
+                    type="button"
+                    [disabled]="signingIn()"
+                    (click)="signIn()"
+                  >
+                    {{ signingIn() ? 'Signing in…' : 'Sign in' }}
+                  </button>
+                </div>
+              }
+            </section>
+          }
+        </div>
 
         <div class="dialog-actions">
           <span></span>
@@ -244,14 +247,19 @@ export class SettingsDialogComponent {
     const file = input.files?.[0];
     input.value = '';
     if (!file) return;
+    const MAX_BACKUP_BYTES = 2 * 1024 * 1024;
+    if (file.size > MAX_BACKUP_BYTES) {
+      this.store.showNotice('Backup file is too large (max 2 MB).', 'error');
+      return;
+    }
     const text = await file.text();
     const parsed = parseBackupJson(text);
     if (!parsed) {
       this.store.showNotice('That file is not a valid ClearDay backup JSON.', 'error');
       return;
     }
-    this.store.importBackup(parsed);
     this.close();
+    this.store.requestImportBackup(parsed);
   }
 
   protected async signIn(): Promise<void> {

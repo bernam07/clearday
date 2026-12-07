@@ -446,6 +446,32 @@ export class PlannerStoreService {
   async signOut(): Promise<void> {
     this.disconnectCloud();
     await this.firebase.signOut();
+    this.clearUserSessionData();
+  }
+
+  private clearUserSessionData(): void {
+    this.categories.set(defaultCategories());
+    this.events.set([]);
+    this.plan.set({});
+    this.hiddenCategoryIds.set([]);
+    this.allowancesByYear.set({});
+    this.vacationYear.set(DEFAULT_VACATION_YEAR);
+    this.includeCarnival.set(false);
+    this.municipalHoliday.set(null);
+    this.searchQuery.set('');
+    this.lastClickedPlanDate.set(null);
+    this.saveError.set(false);
+    this.notice.set('');
+    this.localModeEnabled.set(false);
+    try {
+      localStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem(LOCAL_MODE_KEY);
+      for (const key of LEGACY_STORAGE_KEYS) {
+        localStorage.removeItem(key);
+      }
+    } catch {
+      // ignore
+    }
   }
 
   categoryById(id: string): CalendarCategory {
@@ -895,6 +921,17 @@ export class PlannerStoreService {
     };
   }
 
+  requestImportBackup(raw: Partial<StoredData>): void {
+    this.pendingConfirm.set({
+      title: 'Import backup?',
+      message:
+        'This replaces your current events, custom calendars, and vacation plans on this device and in your synced account.',
+      confirmLabel: 'Import backup',
+      danger: true,
+      onConfirm: () => this.importBackup(raw),
+    });
+  }
+
   importBackup(raw: Partial<StoredData>): void {
     const previousEventIds = this.events().map((e) => e.id);
     const previousPlanDates = Object.keys(this.plan());
@@ -1007,12 +1044,15 @@ export class PlannerStoreService {
         continue;
       }
       const desiredCategoryId = planEntry.type === 'vacation' ? 'vacation' : 'closure';
-      const desiredTitle =
+      const rawLabel =
         planEntry.note ||
         (planEntry.type === 'vacation' ? 'Vacation' : 'Office closure');
+      const desiredTitle = rawLabel.slice(0, 80);
+      const desiredNotes = planEntry.note.length > 80 ? planEntry.note : '';
       const changed =
         event.categoryId !== desiredCategoryId ||
         event.title !== desiredTitle ||
+        event.notes !== desiredNotes ||
         event.date !== planEntry.date ||
         !event.allDay;
 
@@ -1022,6 +1062,7 @@ export class PlannerStoreService {
             date: planEntry.date,
             categoryId: desiredCategoryId,
             title: desiredTitle,
+            notes: desiredNotes,
             allDay: true,
             start: '',
             duration: 0,
@@ -1035,20 +1076,21 @@ export class PlannerStoreService {
     }
 
     for (const [date, planEntry] of activeSyncedDays.entries()) {
+      const rawLabel =
+        planEntry.note ||
+        (planEntry.type === 'vacation' ? 'Vacation' : 'Office closure');
       const created: CalendarEvent = {
         id:
           planEntry.type === 'vacation'
             ? `approved-vacation-${date}`
             : `office-closure-${date}`,
-        title:
-          planEntry.note ||
-          (planEntry.type === 'vacation' ? 'Vacation' : 'Office closure'),
+        title: rawLabel.slice(0, 80),
         date,
         categoryId: planEntry.type === 'vacation' ? 'vacation' : 'closure',
         allDay: true,
         start: '',
         duration: 0,
-        notes: '',
+        notes: planEntry.note.length > 80 ? planEntry.note : '',
         repeat: 'none',
         repeatUntil: null,
         sourcePlanDate: date,
@@ -1069,19 +1111,23 @@ export class PlannerStoreService {
 
     try {
       const hasCloud = await this.firebase.hasExistingCloudData(uid);
+      if (this.activeCloudUid !== uid) return;
       if (!hasCloud && this.hasLocalUserContent()) {
         await this.firebase.applyBatch(uid, {
           settings: this.buildSettingsPayload(),
           upsertEvents: this.events(),
           upsertPlannedDays: Object.values(this.plan()),
         });
+        if (this.activeCloudUid !== uid) return;
         this.showNotice('Local calendar synced to your Google account.', 'success');
       }
     } catch (error) {
+      if (this.activeCloudUid !== uid) return;
       console.error('Could not check/migrate cloud data.', error);
       this.handleSaveError();
     }
 
+    if (this.activeCloudUid !== uid) return;
     this.cloudUnsubscribe = this.firebase.subscribeUserData(uid, {
       onSettings: (remoteSettings) => {
         if (!remoteSettings) return;
@@ -1101,7 +1147,13 @@ export class PlannerStoreService {
           }
           if (Array.isArray(remoteSettings.hiddenCategoryIds)) {
             this.hiddenCategoryIds.set(
-              remoteSettings.hiddenCategoryIds.filter((id): id is string => typeof id === 'string'),
+              [
+                ...new Set(
+                  remoteSettings.hiddenCategoryIds
+                    .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+                    .map((id) => id.trim().slice(0, 64)),
+                ),
+              ].slice(0, 30),
             );
           }
           if (remoteSettings.theme) {
@@ -1263,7 +1315,13 @@ export class PlannerStoreService {
     this.categories.set(normalizeCategories(saved.categories));
     this.hiddenCategoryIds.set(
       Array.isArray(saved.hiddenCategoryIds)
-        ? saved.hiddenCategoryIds.filter((id): id is string => typeof id === 'string')
+        ? [
+            ...new Set(
+              saved.hiddenCategoryIds
+                .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+                .map((id) => id.trim().slice(0, 64)),
+            ),
+          ].slice(0, 30)
         : [],
     );
     this.plan.set(normalizePlan(saved.plan, this.holidayOptions()));

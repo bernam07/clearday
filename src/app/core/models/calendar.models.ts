@@ -161,6 +161,25 @@ export function defaultCategories(): CalendarCategory[] {
   return DEFAULT_CATEGORIES.map((category) => ({ ...category }));
 }
 
+const ISO_TIMESTAMP_PATTERN =
+  /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])T([01]\d|2[0-3]):[0-5]\d:[0-5]\d(\.\d{1,9})?(Z|[+-]([01]\d|2[0-3]):[0-5]\d)$/;
+
+function isValidIsoTimestamp(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length >= 20 &&
+    value.length <= 40 &&
+    ISO_TIMESTAMP_PATTERN.test(value)
+  );
+}
+
+function sanitizeDocumentId(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const cleaned = raw.trim().replace(/[\r\n/\\]+/g, '-');
+  if (!cleaned || cleaned === '.' || cleaned === '..') return '';
+  return cleaned.slice(0, 128);
+}
+
 export function normalizeAllowance(value: unknown, fallback: number, max: number): number {
   const num = Number(value);
   return Number.isFinite(num) ? Math.max(0, Math.min(max, Math.round(num))) : fallback;
@@ -175,7 +194,10 @@ export function normalizeAllowancesByYear(
   const result: Record<string, YearAllowance> = {};
   if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
     for (const [yearKey, value] of Object.entries(raw)) {
+      if (Object.keys(result).length >= 30) break;
       if (!/^\d{4}$/.test(yearKey) || !value || typeof value !== 'object') continue;
+      const numericYear = Number(yearKey);
+      if (numericYear < 2020 || numericYear > 2100) continue;
       const entry = value as Partial<YearAllowance>;
       result[yearKey] = {
         vacation: normalizeAllowance(entry.vacation, DEFAULT_ALLOWANCE.vacation, 60),
@@ -221,8 +243,9 @@ export function normalizeCategories(raw: unknown): CalendarCategory[] {
   for (const item of source) {
     if (!item || typeof item !== 'object') continue;
     const candidate = item as Partial<CalendarCategory>;
+    const cleanId = sanitizeDocumentId(candidate.id).slice(0, 64);
     if (
-      typeof candidate.id !== 'string' ||
+      !cleanId ||
       typeof candidate.name !== 'string' ||
       !/^#[\da-f]{6}$/i.test(candidate.color ?? '')
     ) {
@@ -230,11 +253,11 @@ export function normalizeCategories(raw: unknown): CalendarCategory[] {
     }
     const name = candidate.name.trim().slice(0, 30);
     if (!name) continue;
-    const defaultCategory = DEFAULT_CATEGORIES.find((category) => category.id === candidate.id);
-    categories.set(candidate.id, {
-      id: candidate.id,
+    const defaultCategory = DEFAULT_CATEGORIES.find((category) => category.id === cleanId);
+    categories.set(cleanId, {
+      id: cleanId,
       name:
-        defaultCategory && legacyDefaultNames[candidate.id] === name ? defaultCategory.name : name,
+        defaultCategory && legacyDefaultNames[cleanId] === name ? defaultCategory.name : name,
       color: candidate.color!,
       locked: defaultCategory?.locked ?? candidate.locked === true,
     });
@@ -256,6 +279,8 @@ export function normalizePlan(
     const parsed = parseDate(date);
     if (
       !parsed ||
+      parsed.getFullYear() < 2020 ||
+      parsed.getFullYear() > 2100 ||
       [0, 6].includes(parsed.getDay()) ||
       holidaysForYear(parsed.getFullYear(), holidayOptions)[date]
     ) {
@@ -272,7 +297,7 @@ export function normalizePlan(
       type: candidate.type,
       approved: candidate.type === 'vacation' && candidate.approved === true,
       note: typeof candidate.note === 'string' ? candidate.note.trim().slice(0, 120) : '',
-      ...(typeof candidate.updatedAt === 'string' ? { updatedAt: candidate.updatedAt } : {}),
+      ...(isValidIsoTimestamp(candidate.updatedAt) ? { updatedAt: candidate.updatedAt } : {}),
     };
   }
   return result;
@@ -285,13 +310,15 @@ export function normalizeEvents(raw: unknown): CalendarEvent[] {
   return raw.flatMap((item): CalendarEvent[] => {
     if (!item || typeof item !== 'object') return [];
     const event = item as Partial<CalendarEvent>;
+    const cleanId = sanitizeDocumentId(event.id);
+    const cleanCategoryId = sanitizeDocumentId(event.categoryId).slice(0, 64);
     if (
-      typeof event.id !== 'string' ||
+      !cleanId ||
       typeof event.title !== 'string' ||
       !event.title.trim() ||
       typeof event.date !== 'string' ||
       !parseDate(event.date) ||
-      typeof event.categoryId !== 'string'
+      !cleanCategoryId
     ) {
       return [];
     }
@@ -310,7 +337,10 @@ export function normalizeEvents(raw: unknown): CalendarEvent[] {
       return [];
     }
     const repeatUntil =
-      repeat !== 'none' && typeof event.repeatUntil === 'string' && parseDate(event.repeatUntil)
+      repeat !== 'none' &&
+      typeof event.repeatUntil === 'string' &&
+      parseDate(event.repeatUntil) &&
+      event.repeatUntil >= event.date
         ? event.repeatUntil
         : null;
     const sourcePlanDate =
@@ -320,10 +350,10 @@ export function normalizeEvents(raw: unknown): CalendarEvent[] {
 
     return [
       {
-        id: event.id,
+        id: cleanId,
         title: event.title.trim().slice(0, 80),
         date: event.date,
-        categoryId: event.categoryId,
+        categoryId: cleanCategoryId,
         allDay,
         start: allDay ? '' : event.start!,
         duration: allDay ? 0 : Number(event.duration),
@@ -331,8 +361,8 @@ export function normalizeEvents(raw: unknown): CalendarEvent[] {
         repeat,
         repeatUntil,
         sourcePlanDate,
-        createdAt: typeof event.createdAt === 'string' ? event.createdAt : nowIso,
-        updatedAt: typeof event.updatedAt === 'string' ? event.updatedAt : nowIso,
+        createdAt: isValidIsoTimestamp(event.createdAt) ? event.createdAt : nowIso,
+        updatedAt: isValidIsoTimestamp(event.updatedAt) ? event.updatedAt : nowIso,
       },
     ];
   });

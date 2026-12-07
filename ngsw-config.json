@@ -1,6 +1,13 @@
 {
   "$schema": "./node_modules/@angular/service-worker/config/schema.json",
   "index": "/index.html",
+  "navigationUrls": [
+    "/**",
+    "!/**/*.*",
+    "!/**/*__*",
+    "!/**/*__*/*",
+    "!/__/auth/**"
+  ],
   "assetGroups": [
     {
       "name": "app",
@@ -8,9 +15,9 @@
       "resources": {
         "files": [
           "/favicon.ico",
-          "/index.csr.html",
           "/index.html",
           "/manifest.webmanifest",
+          "/theme-init.js",
           "/*.css",
           "/*.js"
         ]

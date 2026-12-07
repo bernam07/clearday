@@ -68,10 +68,10 @@ function addMinutesToIcsDateTime(dateKey: string, time: string, duration: number
   return `${dt.getFullYear()}${pad(dt.getMonth() + 1)}${pad(dt.getDate())}T${pad(dt.getHours())}${pad(dt.getMinutes())}00`;
 }
 
-export function exportCalendarIcs(
+export function buildCalendarIcs(
   events: CalendarEvent[],
   categories: CalendarCategory[],
-): void {
+): string {
   const categoryMap = new Map(categories.map((c) => [c.id, c.name]));
   const dtStamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
 
@@ -85,8 +85,9 @@ export function exportCalendarIcs(
 
   for (const event of events) {
     if (event.isHoliday) continue;
+    const safeUid = event.id.replace(/[\r\n\s]+/g, '-').slice(0, 128);
     lines.push('BEGIN:VEVENT');
-    lines.push(`UID:${event.id}@clearday-pt.web.app`);
+    lines.push(`UID:${safeUid}@clearday-pt.web.app`);
     lines.push(`DTSTAMP:${dtStamp}`);
     lines.push(`SUMMARY:${escapeIcsText(event.title)}`);
     const catName = categoryMap.get(event.categoryId);
@@ -105,7 +106,9 @@ export function exportCalendarIcs(
     if (event.repeat !== 'none') {
       const freq = event.repeat.toUpperCase();
       const untilPart = event.repeatUntil
-        ? `;UNTIL=${toIcsDate(event.repeatUntil)}T235959Z`
+        ? event.allDay
+          ? `;UNTIL=${toIcsDate(event.repeatUntil)}`
+          : `;UNTIL=${toIcsDate(event.repeatUntil)}T235959Z`
         : '';
       lines.push(`RRULE:FREQ=${freq}${untilPart}`);
     }
@@ -114,6 +117,17 @@ export function exportCalendarIcs(
   }
 
   lines.push('END:VCALENDAR');
+  return lines.join('\r\n');
+}
+
+export function exportCalendarIcs(
+  events: CalendarEvent[],
+  categories: CalendarCategory[],
+): void {
   const today = localDateKey(new Date());
-  triggerDownload(`clearday-calendar-${today}.ics`, lines.join('\r\n'), 'text/calendar;charset=utf-8');
+  triggerDownload(
+    `clearday-calendar-${today}.ics`,
+    buildCalendarIcs(events, categories),
+    'text/calendar;charset=utf-8',
+  );
 }

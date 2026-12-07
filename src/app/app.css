@@ -2248,14 +2248,14 @@ dialog.confirm-dialog {
 
 /* Settings Dialog Sections */
 .settings-group {
-  padding: 14px 0;
+  padding: 14px 0 0;
   border-top: 1px solid var(--line);
   display: grid;
   gap: 10px;
 }
 
 .settings-group:first-of-type {
-  padding-top: 4px;
+  padding-top: 0;
   border-top: 0;
 }
 
@@ -2433,7 +2433,7 @@ dialog.confirm-dialog {
   grid-template-columns: minmax(0, 1fr) 74px auto;
   align-items: end;
   gap: 8px;
-  margin-top: 16px;
+  margin-top: 2px;
 }
 
 .category-add-row .form-field {
