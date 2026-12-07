@@ -1990,10 +1990,19 @@ button.agenda-event:hover {
 }
 
 /* Native Modal Dialogs + Scroll Containment */
-dialog.app-dialog {
-  width: min(500px, calc(100% - 24px));
-  max-height: min(90dvh, 760px);
+html:has(dialog.app-dialog[open]),
+body:has(dialog.app-dialog[open]) {
   overflow: hidden;
+  overscroll-behavior: none;
+}
+
+dialog.app-dialog {
+  width: min(500px, calc(100dvw - 24px));
+  max-width: calc(100dvw - 24px);
+  max-height: min(90dvh, 760px);
+  margin: auto;
+  overflow: hidden;
+  touch-action: pan-y;
   padding: 0;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-sheet);
@@ -2019,17 +2028,25 @@ dialog.app-dialog::backdrop {
 }
 
 dialog.confirm-dialog {
-  width: min(420px, calc(100% - 24px));
+  width: min(420px, calc(100dvw - 24px));
 }
 
 .dialog-body {
+  width: 100%;
+  max-width: 100%;
   padding: 22px 24px;
   max-height: min(90dvh, 760px);
+  overflow-x: hidden;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
   scrollbar-width: thin;
 }
 
 .dialog-form {
+  width: 100%;
+  max-width: 100%;
+  max-height: min(90dvh, 760px);
   display: flex;
   flex-direction: column;
   padding: 0;
@@ -2046,11 +2063,18 @@ dialog.confirm-dialog {
 .dialog-scroll {
   flex: 1 1 auto;
   min-height: 0;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
+  touch-action: pan-y;
   scrollbar-width: thin;
   padding: 16px 22px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
   gap: 14px;
 }
 
@@ -2114,7 +2138,9 @@ dialog.confirm-dialog {
 
 .form-field {
   min-width: 0;
+  max-width: 100%;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   margin: 0;
   color: var(--ink-secondary);
@@ -2125,19 +2151,40 @@ dialog.confirm-dialog {
 .form-field > input,
 .form-field > select,
 .form-field > textarea {
+  display: block;
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  box-sizing: border-box;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-control);
   background-color: var(--surface-input);
   color: var(--ink);
   font-size: 14px;
   font-weight: 450;
+  text-align: left;
 }
 
 .form-field > input {
   height: 40px;
   padding: 0 11px;
   line-height: normal;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.form-field > input[type="date"],
+.form-field > input[type="time"] {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  line-height: 1.2;
+}
+
+.form-field > input[type="date"]::-webkit-date-and-time-value,
+.form-field > input[type="time"]::-webkit-date-and-time-value {
+  text-align: left;
 }
 
 .form-field > select {
@@ -2173,13 +2220,15 @@ dialog.confirm-dialog {
 }
 
 .form-row {
+  min-width: 0;
+  max-width: 100%;
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 12px;
 }
 
 .form-row.single-col {
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .all-day-toggle,
@@ -2568,6 +2617,12 @@ dialog.confirm-dialog {
     font-size: 16px;
   }
 
+  .form-field > input[type="date"],
+  .form-field > input[type="time"] {
+    min-height: 44px;
+    height: 44px;
+  }
+
   .form-field > select {
     min-height: 44px;
     padding: 10px 12px;
@@ -2578,6 +2633,7 @@ dialog.confirm-dialog {
   .form-field > textarea {
     min-height: 76px;
     font-size: 16px;
+    resize: none;
   }
 
   .dialog-form > .dialog-heading {
@@ -2597,6 +2653,7 @@ dialog.confirm-dialog {
   .dialog-actions .secondary-button,
   .dialog-actions .delete-button {
     min-height: 40px;
+    white-space: nowrap;
   }
 
   .icon-button {
@@ -2605,10 +2662,27 @@ dialog.confirm-dialog {
   }
 }
 
-@media (max-width: 460px) {
-  .vacation-calendar,
+@media (max-width: 600px) {
   .form-row {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 460px) {
+  .vacation-calendar {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dialog-actions {
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+
+  .dialog-actions .primary-button,
+  .dialog-actions .secondary-button,
+  .dialog-actions .delete-button {
+    padding: 0 11px;
+    font-size: 12.5px;
   }
 }
 

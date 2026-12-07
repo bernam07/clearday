@@ -69,6 +69,16 @@ export class App {
 
   constructor() {
     window.addEventListener('beforeinstallprompt', this.beforeInstallPrompt);
+    const checkSwUpdate = (): void => {
+      if (this.swUpdate?.isEnabled) {
+        void this.swUpdate.checkForUpdate().catch(() => {});
+      }
+    };
+    const onVisibilityChange = (): void => {
+      if (document.visibilityState === 'visible') {
+        checkSwUpdate();
+      }
+    };
     const swSub = this.swUpdate?.isEnabled
       ? this.swUpdate.versionUpdates.subscribe((evt) => {
           if (evt.type === 'VERSION_READY') {
@@ -76,8 +86,11 @@ export class App {
           }
         })
       : null;
+    checkSwUpdate();
+    document.addEventListener('visibilitychange', onVisibilityChange);
     this.destroyRef.onDestroy(() => {
       window.removeEventListener('beforeinstallprompt', this.beforeInstallPrompt);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       swSub?.unsubscribe();
     });
   }
