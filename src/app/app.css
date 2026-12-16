@@ -783,13 +783,13 @@ button {
 
 .month-cell {
   min-width: 0;
-  height: clamp(108px, 11.4vw, 136px);
+  height: clamp(96px, 10.2vw, 122px);
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 5px;
+  gap: 4px;
   overflow: hidden;
-  padding: 8px 7px 7px;
+  padding: 7px 7px 6px;
   border-right: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
   background: transparent;
@@ -1185,6 +1185,12 @@ button.event-chip:hover {
   white-space: nowrap;
 }
 
+.repeat-mark {
+  display: inline-block;
+  margin-right: 4px;
+  opacity: 0.78;
+}
+
 .week-event-time {
   font-family: var(--font-mono);
   font-size: 10px;
@@ -1417,8 +1423,8 @@ button.agenda-event:hover {
 }
 
 .calendar-category input {
-  width: 15px;
-  height: 15px;
+  width: 16px;
+  height: 16px;
   margin: 0;
   accent-color: var(--category-color, var(--accent));
   cursor: pointer;

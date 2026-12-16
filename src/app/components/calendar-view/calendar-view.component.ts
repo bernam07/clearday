@@ -347,7 +347,10 @@ interface WeekColumnViewModel {
                         (click)="onChipClick($event, item.event)"
                       >
                         <span class="week-event-title">
-                          {{ item.event.repeat !== 'none' ? '↻ ' : '' }}{{ item.event.title }}
+                          @if (item.event.repeat !== 'none') {
+                            <span class="repeat-mark" aria-hidden="true">↻</span>
+                          }
+                          {{ item.event.title }}
                         </span>
                         @if (!item.compact) {
                           <span class="week-event-time">{{ formatEventTime(item.event) }}</span>
@@ -510,7 +513,6 @@ interface WeekColumnViewModel {
                     [name]="'visibility-' + category.id"
                     [attr.aria-label]="'Show ' + category.name"
                   />
-                  <i class="category-dot"></i>
                   <span>{{ category.name }}</span>
                 </label>
               }
