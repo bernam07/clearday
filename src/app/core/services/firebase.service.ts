@@ -298,6 +298,7 @@ export class FirebaseService {
     return {
       title: event.title,
       date: event.date,
+      endDate: event.endDate && event.endDate > event.date ? event.endDate : null,
       categoryId: event.categoryId,
       allDay: event.allDay,
       start: event.allDay ? '' : event.start,
@@ -305,6 +306,11 @@ export class FirebaseService {
       notes: event.notes ?? '',
       repeat: event.repeat ?? 'none',
       repeatUntil: event.repeat !== 'none' && event.repeatUntil ? event.repeatUntil : null,
+      exdates: Array.isArray(event.exdates) ? event.exdates.slice(0, 200) : [],
+      reminderMinutes:
+        typeof event.reminderMinutes === 'number' && Number.isInteger(event.reminderMinutes)
+          ? event.reminderMinutes
+          : null,
       sourcePlanDate: event.sourcePlanDate ?? null,
       createdAt: event.createdAt || now,
       updatedAt: event.updatedAt || now,

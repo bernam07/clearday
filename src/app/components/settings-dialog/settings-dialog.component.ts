@@ -20,6 +20,7 @@ import {
   exportBackupJson,
   exportCalendarIcs,
   parseBackupJson,
+  parseCalendarIcs,
 } from '../../core/utils/export.utils';
 
 @Component({
@@ -104,9 +105,45 @@ import {
             </label>
           </section>
 
+          <section class="settings-group" aria-labelledby="settings-notifications-heading">
+            <h3 id="settings-notifications-heading">Event reminders</h3>
+            <div class="account-card">
+              <div class="account-meta">
+                <strong>
+                  @if (store.notificationPermission() === 'granted') {
+                    Browser notifications active
+                  } @else if (store.notificationPermission() === 'denied') {
+                    Notifications blocked
+                  } @else if (store.notificationPermission() === 'unsupported') {
+                    In-app banners only
+                  } @else {
+                    Notifications off
+                  }
+                </strong>
+                <span>
+                  @if (store.notificationPermission() === 'granted') {
+                    You'll receive desktop and mobile alerts for events with reminders.
+                  } @else if (store.notificationPermission() === 'denied') {
+                    Allow notifications for ClearDay in your browser settings to enable alerts.
+                  } @else {
+                    Enable alerts for upcoming events while ClearDay is open.
+                  }
+                </span>
+              </div>
+              @if (store.notificationPermission() === 'default') {
+                <button class="secondary-button" type="button" (click)="enableNotifications()">
+                  Enable
+                </button>
+              }
+            </div>
+          </section>
+
           <section class="settings-group" aria-labelledby="settings-data-heading">
-            <h3 id="settings-data-heading">Export &amp; backup</h3>
+            <h3 id="settings-data-heading">Import, export &amp; backup</h3>
             <div class="settings-action-row">
+              <button class="secondary-button" type="button" (click)="triggerIcsImport()">
+                Import calendar (.ics)
+              </button>
               <button class="secondary-button" type="button" (click)="exportIcs()">
                 Export calendar (.ics)
               </button>
@@ -117,6 +154,13 @@ import {
                 Import backup (.json)
               </button>
             </div>
+            <input
+              #icsInput
+              type="file"
+              accept="text/calendar,.ics"
+              hidden
+              (change)="onImportIcsSelected($event)"
+            />
             <input
               #importInput
               type="file"
@@ -182,6 +226,7 @@ export class SettingsDialogComponent {
 
   private readonly dialogEl = viewChild<ElementRef<HTMLDialogElement>>('dialogEl');
   private readonly importInput = viewChild<ElementRef<HTMLInputElement>>('importInput');
+  private readonly icsInput = viewChild<ElementRef<HTMLInputElement>>('icsInput');
   private signInAttempt = 0;
   private cleanupSignInWatchers: (() => void) | null = null;
 
@@ -236,6 +281,37 @@ export class SettingsDialogComponent {
   protected exportJson(): void {
     exportBackupJson(this.store.exportSnapshot());
     this.store.showNotice('Downloaded backup (.json).', 'success');
+  }
+
+  protected async enableNotifications(): Promise<void> {
+    const result = await this.store.requestNotificationPermission();
+    if (result === 'granted') {
+      this.store.showNotice('Event reminder alerts enabled.', 'success');
+    }
+  }
+
+  protected triggerIcsImport(): void {
+    this.icsInput()?.nativeElement.click();
+  }
+
+  protected async onImportIcsSelected(event: Event): Promise<void> {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    const MAX_ICS_BYTES = 2 * 1024 * 1024;
+    if (file.size > MAX_ICS_BYTES) {
+      this.store.showNotice('Calendar file is too large (max 2 MB).', 'error');
+      return;
+    }
+    const text = await file.text();
+    const parsed = parseCalendarIcs(text, this.store.categories());
+    if (parsed.length === 0) {
+      this.store.showNotice('No valid events were found in that .ics file.', 'error');
+      return;
+    }
+    this.close();
+    this.store.requestImportIcs(parsed);
   }
 
   protected triggerImport(): void {

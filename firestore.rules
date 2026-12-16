@@ -31,6 +31,7 @@ rules_version = '2';
 //    Fields:
 //      - title: string (required, 1..80 chars)
 //      - date: string (required, YYYY-MM-DD)
+//      - endDate: string | null (optional; null or YYYY-MM-DD >= date)
 //      - categoryId: string (required, 1..64 chars)
 //      - allDay: bool (required)
 //      - start: string (required; '' if allDay == true, HH:MM 24h if allDay == false)
@@ -39,6 +40,8 @@ rules_version = '2';
 //      - repeat: string (required, enum: 'none' | 'daily' | 'weekly' | 'monthly' | 'yearly')
 //      - repeatUntil: string | null (optional; absent or null when repeat == 'none';
 //          when repeat != 'none', null or YYYY-MM-DD >= date)
+//      - exdates: list (optional, size 0..200) - skipped recurrence YYYY-MM-DD date keys
+//      - reminderMinutes: int | null (optional; null or int 0..10080, up to 7 days before)
 //      - sourcePlanDate: string | null (optional; null or YYYY-MM-DD)
 //      - createdAt: string (required, immutable on update, ISO 8601 timestamp, 20..40 chars)
 //      - updatedAt: string (required, ISO 8601 timestamp, 20..40 chars)
@@ -136,6 +139,33 @@ service cloud.firestore {
         );
     }
 
+    // Validate optional nullable multi-day event endDate (when non-null, YYYY-MM-DD >= date)
+    function isValidEventEndDate(data) {
+      return !('endDate' in data) ||
+        data.endDate == null ||
+        (
+          isValidDateKey(data.endDate) &&
+          data.endDate >= data.date
+        );
+    }
+
+    // Validate optional list of skipped recurrence occurrence dates (max 200 entries)
+    function isValidEventExdates(data) {
+      return !('exdates' in data) ||
+        (data.exdates is list && data.exdates.size() <= 200);
+    }
+
+    // Validate optional nullable event reminder offset in minutes (0..10080, up to 7 days)
+    function isValidEventReminderMinutes(data) {
+      return !('reminderMinutes' in data) ||
+        data.reminderMinutes == null ||
+        (
+          data.reminderMinutes is int &&
+          data.reminderMinutes >= 0 &&
+          data.reminderMinutes <= 10080
+        );
+    }
+
     // Validate an optional boolean field (when present, must be bool)
     function isValidOptionalBool(data, field) {
       return !(field in data) || data[field] is bool;
@@ -203,6 +233,7 @@ service cloud.firestore {
       return hasOnlyAllowedFields(data, [
           'title',
           'date',
+          'endDate',
           'categoryId',
           'allDay',
           'start',
@@ -210,6 +241,8 @@ service cloud.firestore {
           'notes',
           'repeat',
           'repeatUntil',
+          'exdates',
+          'reminderMinutes',
           'sourcePlanDate',
           'createdAt',
           'updatedAt'
@@ -228,6 +261,7 @@ service cloud.firestore {
         ]) &&
         validStringLength(data.title, 1, 80) &&
         isValidDateKey(data.date) &&
+        isValidEventEndDate(data) &&
         validStringLength(data.categoryId, 1, 64) &&
         data.allDay is bool &&
         (
@@ -246,6 +280,8 @@ service cloud.firestore {
         data.repeat is string &&
         data.repeat in ['none', 'daily', 'weekly', 'monthly', 'yearly'] &&
         isValidEventRepeatUntil(data) &&
+        isValidEventExdates(data) &&
+        isValidEventReminderMinutes(data) &&
         isValidOptionalNullableDateKey(data, 'sourcePlanDate') &&
         isValidIsoTimestamp(data.createdAt) &&
         isValidIsoTimestamp(data.updatedAt);

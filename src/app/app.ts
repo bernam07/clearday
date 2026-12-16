@@ -16,7 +16,7 @@ import { ConfirmDialogComponent } from './components/confirm-dialog/confirm-dial
 import { EventDialogComponent } from './components/event-dialog/event-dialog.component';
 import { SettingsDialogComponent } from './components/settings-dialog/settings-dialog.component';
 import { VacationPlannerComponent } from './components/vacation-planner/vacation-planner.component';
-import { CalendarEvent } from './core/models/calendar.models';
+import { CalendarEvent, CalendarEventOccurrence } from './core/models/calendar.models';
 import { PlannerStoreService } from './core/services/planner-store.service';
 
 interface InstallPromptEvent extends Event {
@@ -164,8 +164,9 @@ export class App {
     }
   }
 
-  protected openEditEvent(event: CalendarEvent): void {
-    this.eventDialog()?.openEdit(event);
+  protected openEditEvent(event: CalendarEvent | CalendarEventOccurrence): void {
+    const occDate = 'occurrenceDate' in event ? event.occurrenceDate : event.date;
+    this.eventDialog()?.openEdit(event, occDate);
   }
 
   protected openCategoryEditor(): void {

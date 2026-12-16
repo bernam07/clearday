@@ -13,6 +13,7 @@ import {
   MunicipalHoliday,
   PlanType,
   PlannedDay,
+  RecurrenceScope,
   STORAGE_KEY,
   StoredData,
   ThemeMode,
@@ -74,6 +75,23 @@ export interface ConfirmPrompt {
 
 export type NoticeTone = 'info' | 'success' | 'warning' | 'error';
 
+export interface NoticeAction {
+  label: string;
+  onAction: () => void;
+}
+
+export interface GlobalSearchResult {
+  key: string;
+  title: string;
+  date: string;
+  endDate: string | null;
+  categoryId: string;
+  timeLabel: string;
+  isHoliday: boolean;
+  notes: string;
+  event: CalendarEvent | null;
+}
+
 const LOCAL_MODE_KEY = 'clearday-local-mode';
 const COLOR_SCHEME_KEY = 'color-scheme';
 
@@ -100,10 +118,14 @@ export class PlannerStoreService {
   readonly searchQuery = signal('');
   readonly notice = signal('');
   readonly noticeTone = signal<NoticeTone>('info');
+  readonly noticeAction = signal<NoticeAction | null>(null);
   readonly saveError = signal(false);
   readonly localModeEnabled = signal(this.readLocalModePreference());
   readonly lastClickedPlanDate = signal<string | null>(null);
   readonly pendingConfirm = signal<ConfirmPrompt | null>(null);
+  readonly notificationPermission = signal<NotificationPermission | 'unsupported'>(
+    this.readNotificationPermission(),
+  );
 
   readonly vacationYears = Array.from(
     { length: 10 },
@@ -235,15 +257,75 @@ export class PlannerStoreService {
     return map;
   });
 
+  readonly globalSearchResults = computed<GlobalSearchResult[]>(() => {
+    const query = this.searchQuery().trim().toLocaleLowerCase('en-GB');
+    if (!query) return [];
+
+    const todayKey = localDateKey(new Date());
+    const catMap = this.categoryMap();
+    const results: GlobalSearchResult[] = [];
+
+    for (const event of this.events()) {
+      const categoryName = (catMap.get(event.categoryId)?.name ?? '').toLocaleLowerCase('en-GB');
+      const matches =
+        event.title.toLocaleLowerCase('en-GB').includes(query) ||
+        event.notes.toLocaleLowerCase('en-GB').includes(query) ||
+        categoryName.includes(query);
+      if (!matches) continue;
+
+      const timeLabel =
+        event.endDate && event.endDate > event.date
+          ? `${event.date} → ${event.endDate}`
+          : event.allDay
+            ? 'All day'
+            : event.start;
+
+      results.push({
+        key: `ev-${event.id}`,
+        title: event.title,
+        date: event.date,
+        endDate: event.endDate ?? null,
+        categoryId: event.categoryId,
+        timeLabel,
+        isHoliday: false,
+        notes: event.notes,
+        event,
+      });
+    }
+
+    const baseYear = new Date().getFullYear();
+    const holidayOpts = this.holidayOptions();
+    const holidayYears = new Set([baseYear, baseYear + 1, this.vacationYear()]);
+    for (const yr of holidayYears) {
+      for (const [date, name] of Object.entries(holidaysForYear(yr, holidayOpts))) {
+        if (!name.toLocaleLowerCase('en-GB').includes(query)) continue;
+        results.push({
+          key: `hol-${date}`,
+          title: name,
+          date,
+          endDate: null,
+          categoryId: 'holiday',
+          timeLabel: 'Portugal holiday',
+          isHoliday: true,
+          notes: '',
+          event: null,
+        });
+      }
+    }
+
+    results.sort((a, b) => {
+      const aUpcoming = a.date >= todayKey ? 0 : 1;
+      const bUpcoming = b.date >= todayKey ? 0 : 1;
+      if (aUpcoming !== bUpcoming) return aUpcoming - bUpcoming;
+      return aUpcoming === 0 ? a.date.localeCompare(b.date) : b.date.localeCompare(a.date);
+    });
+
+    return results.slice(0, 24);
+  });
+
   readonly visibleSearchMatchCount = computed(() => {
     if (!this.searchQuery().trim()) return 0;
-    const cells = this.calendarView() === 'week' ? this.weekCells() : this.monthCells();
-    const byDate = this.visibleEventsByDate();
-    let count = 0;
-    for (const cell of cells) {
-      if (!cell.outside) count += byDate.get(cell.date)?.length ?? 0;
-    }
-    return count;
+    return this.globalSearchResults().length;
   });
 
   readonly selectedEvents = computed(
@@ -370,6 +452,8 @@ export class PlannerStoreService {
   private cloudUnsubscribe: (() => void) | null = null;
   private activeCloudUid: string | null = null;
   private isApplyingRemote = false;
+  private noticeTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly firedReminders = new Set<string>();
 
   private readonly onStorageEvent = (event: StorageEvent): void => {
     if (event.key === COLOR_SCHEME_KEY) {
@@ -393,25 +477,130 @@ export class PlannerStoreService {
       }
     });
 
+    let reminderTimer: ReturnType<typeof setInterval> | null = null;
     if (typeof window !== 'undefined') {
       window.addEventListener('storage', this.onStorageEvent);
+      if (!/jsdom/i.test(navigator.userAgent)) {
+        reminderTimer = window.setInterval(() => this.checkDueReminders(), 30_000);
+      }
     }
 
     this.destroyRef.onDestroy(() => {
       this.disconnectCloud();
+      if (this.noticeTimer) clearTimeout(this.noticeTimer);
+      if (reminderTimer) window.clearInterval(reminderTimer);
       if (typeof window !== 'undefined') {
         window.removeEventListener('storage', this.onStorageEvent);
       }
     });
   }
 
-  showNotice(message: string, tone: NoticeTone = 'info'): void {
+  showNotice(
+    message: string,
+    tone: NoticeTone = 'info',
+    action: NoticeAction | null = null,
+    autoDismissMs = action ? 7000 : 0,
+  ): void {
+    if (this.noticeTimer) {
+      clearTimeout(this.noticeTimer);
+      this.noticeTimer = null;
+    }
     this.noticeTone.set(tone);
+    this.noticeAction.set(action);
     this.notice.set(message);
+    if (autoDismissMs > 0 && typeof window !== 'undefined' && !/jsdom/i.test(navigator.userAgent)) {
+      this.noticeTimer = setTimeout(() => {
+        this.notice.set('');
+        this.noticeAction.set(null);
+        this.noticeTimer = null;
+      }, autoDismissMs);
+    }
+  }
+
+  runNoticeAction(): void {
+    const action = this.noticeAction();
+    this.dismissNotice();
+    action?.onAction();
   }
 
   dismissNotice(): void {
+    if (this.noticeTimer) {
+      clearTimeout(this.noticeTimer);
+      this.noticeTimer = null;
+    }
     this.notice.set('');
+    this.noticeAction.set(null);
+  }
+
+  async requestNotificationPermission(): Promise<NotificationPermission | 'unsupported'> {
+    if (typeof window === 'undefined' || typeof Notification === 'undefined') {
+      this.notificationPermission.set('unsupported');
+      return 'unsupported';
+    }
+    try {
+      const result = await Notification.requestPermission();
+      this.notificationPermission.set(result);
+      return result;
+    } catch {
+      const current = this.readNotificationPermission();
+      this.notificationPermission.set(current);
+      return current;
+    }
+  }
+
+  private readNotificationPermission(): NotificationPermission | 'unsupported' {
+    if (typeof window === 'undefined' || typeof Notification === 'undefined') {
+      return 'unsupported';
+    }
+    return Notification.permission;
+  }
+
+  private checkDueReminders(): void {
+    const now = new Date();
+    const todayKey = localDateKey(now);
+    const tomorrowKey = dateKeyOffset(now, 1);
+    const nowMs = now.getTime();
+
+    for (const event of this.events()) {
+      if (event.reminderMinutes === null || event.reminderMinutes === undefined) continue;
+      for (const dateKey of [todayKey, tomorrowKey]) {
+        const occurrences = eventOccurrencesForDate(event, dateKey);
+        for (const occ of occurrences) {
+          if (occ.spanDayIndex && occ.spanDayIndex > 0) continue;
+          const base = parseDate(dateKey);
+          if (!base) continue;
+          const [hours, minutes] = occ.allDay
+            ? [9, 0]
+            : occ.displayStart.split(':').map(Number);
+          const startMs = new Date(
+            base.getFullYear(),
+            base.getMonth(),
+            base.getDate(),
+            hours,
+            minutes,
+          ).getTime();
+          const triggerMs = startMs - event.reminderMinutes * 60_000;
+          const fireKey = `${event.id}::${dateKey}::${event.reminderMinutes}`;
+          if (nowMs >= triggerMs && nowMs < triggerMs + 60_000 && !this.firedReminders.has(fireKey)) {
+            this.firedReminders.add(fireKey);
+            const timeText = occ.allDay ? 'All day' : occ.displayStart;
+            const body = `${timeText}${event.notes ? ' — ' + event.notes : ''}`;
+            this.showNotice(`Reminder: ${event.title} (${timeText})`, 'info');
+            if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+              try {
+                new Notification(event.title, {
+                  body,
+                  icon: '/icons/clearday-192.png',
+                  tag: fireKey,
+                });
+              } catch {
+                // fallback already shown in notice banner
+              }
+            }
+          }
+        }
+      }
+    }
   }
 
   resolveConfirm(confirmed: boolean): void {
@@ -665,6 +854,8 @@ export class PlannerStoreService {
   }
 
   deleteEvent(id: string): void {
+    const existing = this.events().find((item) => item.id === id);
+    if (!existing) return;
     this.events.update((items) => items.filter((item) => item.id !== id));
     this.persistLocal();
     if (this.activeCloudUid) {
@@ -673,6 +864,246 @@ export class PlannerStoreService {
         this.handleSaveError();
       });
     }
+    this.showNotice(`Deleted "${existing.title}".`, 'info', {
+      label: 'Undo',
+      onAction: () => this.saveEvent(existing),
+    });
+  }
+
+  saveEventWithScope(
+    draft: CalendarEvent,
+    scope: RecurrenceScope,
+    occurrenceDate: string,
+  ): void {
+    const original = this.events().find((item) => item.id === draft.id);
+    if (!original || original.repeat === 'none' || scope === 'all') {
+      this.saveEvent(draft);
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const wasHidden = this.hiddenCategoryIds().includes(draft.categoryId);
+    if (wasHidden) {
+      this.hiddenCategoryIds.update((ids) => ids.filter((id) => id !== draft.categoryId));
+    }
+
+    if (scope === 'single') {
+      const nextExdates = [...new Set([...(original.exdates ?? []), occurrenceDate])]
+        .sort()
+        .slice(0, 200);
+      const updatedOriginal: CalendarEvent = {
+        ...original,
+        exdates: nextExdates,
+        updatedAt: now,
+      };
+      const detached: CalendarEvent = {
+        ...draft,
+        id: crypto.randomUUID(),
+        repeat: 'none',
+        repeatUntil: null,
+        exdates: [],
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      this.events.update((items) => [
+        ...items.map((item) => (item.id === original.id ? updatedOriginal : item)),
+        detached,
+      ]);
+      this.selectedDate.set(detached.date);
+      this.visibleMonth.set(monthStart(detached.date));
+      this.persistLocal();
+      this.syncCloudBatch({
+        ...(wasHidden ? { settings: this.buildSettingsPayload() } : {}),
+        upsertEvents: [updatedOriginal, detached],
+      });
+      this.showNotice(`Updated only this occurrence of "${detached.title}".`, 'success');
+      return;
+    }
+
+    // scope === 'following'
+    const occParsed = parseDate(occurrenceDate);
+    if (!occParsed || occurrenceDate <= original.date) {
+      this.saveEvent(draft);
+      return;
+    }
+    const prevDate = dateKeyOffset(occParsed, -1);
+    const truncatedOriginal: CalendarEvent = {
+      ...original,
+      repeatUntil: prevDate,
+      updatedAt: now,
+    };
+    const nextSeries: CalendarEvent = {
+      ...draft,
+      id: crypto.randomUUID(),
+      exdates: [],
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    this.events.update((items) => [
+      ...items.map((item) => (item.id === original.id ? truncatedOriginal : item)),
+      nextSeries,
+    ]);
+    this.selectedDate.set(nextSeries.date);
+    this.visibleMonth.set(monthStart(nextSeries.date));
+    this.persistLocal();
+    this.syncCloudBatch({
+      ...(wasHidden ? { settings: this.buildSettingsPayload() } : {}),
+      upsertEvents: [truncatedOriginal, nextSeries],
+    });
+    this.showNotice(`Updated this and following occurrences of "${nextSeries.title}".`, 'success');
+  }
+
+  deleteEventWithScope(id: string, scope: RecurrenceScope, occurrenceDate: string): void {
+    const original = this.events().find((item) => item.id === id);
+    if (!original) return;
+    if (original.repeat === 'none' || scope === 'all') {
+      this.deleteEvent(id);
+      return;
+    }
+
+    const now = new Date().toISOString();
+    if (scope === 'single') {
+      const updated: CalendarEvent = {
+        ...original,
+        exdates: [...new Set([...(original.exdates ?? []), occurrenceDate])]
+          .sort()
+          .slice(0, 200),
+        updatedAt: now,
+      };
+      this.events.update((items) => items.map((item) => (item.id === id ? updated : item)));
+      this.persistLocal();
+      this.syncSingleEvent(updated);
+      this.showNotice(`Removed occurrence of "${original.title}".`, 'info', {
+        label: 'Undo',
+        onAction: () => this.saveEvent(original),
+      });
+      return;
+    }
+
+    // scope === 'following'
+    const occParsed = parseDate(occurrenceDate);
+    if (!occParsed || occurrenceDate <= original.date) {
+      this.deleteEvent(id);
+      return;
+    }
+    const prevDate = dateKeyOffset(occParsed, -1);
+    const updated: CalendarEvent = {
+      ...original,
+      repeatUntil: prevDate,
+      updatedAt: now,
+    };
+    this.events.update((items) => items.map((item) => (item.id === id ? updated : item)));
+    this.persistLocal();
+    this.syncSingleEvent(updated);
+    this.showNotice(`Removed "${original.title}" from ${occurrenceDate} onward.`, 'info', {
+      label: 'Undo',
+      onAction: () => this.saveEvent(original),
+    });
+  }
+
+  moveEventOccurrence(
+    occurrence: CalendarEventOccurrence,
+    targetDate: string,
+    targetStart: string,
+  ): void {
+    if (occurrence.isHoliday || occurrence.sourcePlanDate || occurrence.allDay) return;
+    const original = this.events().find((item) => item.id === occurrence.id);
+    if (!original) return;
+    if (occurrence.occurrenceDate === targetDate && occurrence.displayStart === targetStart) {
+      return;
+    }
+
+    const now = new Date().toISOString();
+    if (original.repeat === 'none') {
+      const moved: CalendarEvent = {
+        ...original,
+        date: targetDate,
+        start: targetStart,
+        updatedAt: now,
+      };
+      this.events.update((items) =>
+        items.map((item) => (item.id === original.id ? moved : item)),
+      );
+      this.selectedDate.set(targetDate);
+      this.visibleMonth.set(monthStart(targetDate));
+      this.persistLocal();
+      this.syncSingleEvent(moved);
+      this.showNotice(`Moved "${moved.title}" to ${targetStart}.`, 'info', {
+        label: 'Undo',
+        onAction: () => this.saveEvent(original),
+      });
+      return;
+    }
+
+    // Recurring event: detach only the dragged occurrence
+    const updatedSeries: CalendarEvent = {
+      ...original,
+      exdates: [...new Set([...(original.exdates ?? []), occurrence.occurrenceDate])]
+        .sort()
+        .slice(0, 200),
+      updatedAt: now,
+    };
+    const detached: CalendarEvent = {
+      ...original,
+      id: crypto.randomUUID(),
+      date: targetDate,
+      endDate: null,
+      start: targetStart,
+      repeat: 'none',
+      repeatUntil: null,
+      exdates: [],
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    this.events.update((items) => [
+      ...items.map((item) => (item.id === original.id ? updatedSeries : item)),
+      detached,
+    ]);
+    this.selectedDate.set(targetDate);
+    this.visibleMonth.set(monthStart(targetDate));
+    this.persistLocal();
+    this.syncCloudBatch({ upsertEvents: [updatedSeries, detached] });
+    this.showNotice(`Moved this occurrence of "${detached.title}" to ${targetStart}.`, 'info', {
+      label: 'Undo',
+      onAction: () => {
+        this.events.update((items) =>
+          items
+            .filter((item) => item.id !== detached.id)
+            .map((item) => (item.id === original.id ? original : item)),
+        );
+        this.persistLocal();
+        this.syncCloudBatch({
+          upsertEvents: [original],
+          deleteEventIds: [detached.id],
+        });
+      },
+    });
+  }
+
+  requestImportIcs(importedEvents: CalendarEvent[]): void {
+    const count = importedEvents.length;
+    this.pendingConfirm.set({
+      title: `Import ${count} ${count === 1 ? 'event' : 'events'}?`,
+      message: `ClearDay will add ${count} ${count === 1 ? 'event' : 'events'} from this .ics file alongside your existing schedule without overwriting current events.`,
+      confirmLabel: `Import ${count}`,
+      onConfirm: () => this.importIcsEvents(importedEvents),
+    });
+  }
+
+  importIcsEvents(importedEvents: CalendarEvent[]): void {
+    const clean = normalizeEvents(importedEvents);
+    if (clean.length === 0) return;
+
+    this.events.update((items) => [...items, ...clean]);
+    this.persistLocal();
+    this.syncCloudBatch({ upsertEvents: clean });
+    this.showNotice(
+      `Imported ${clean.length} ${clean.length === 1 ? 'event' : 'events'} from .ics.`,
+      'success',
+    );
   }
 
   setVacationYear(rawYear: string | number): void {
@@ -997,23 +1428,45 @@ export class PlannerStoreService {
   }
 
   private removePlannedDates(dates: string[]): void {
-    const nextPlan = { ...this.plan() };
-    const removed: string[] = [];
+    const currentPlan = this.plan();
+    const nextPlan = { ...currentPlan };
+    const removedEntries: PlannedDay[] = [];
     for (const date of dates) {
       if (nextPlan[date]) {
+        removedEntries.push(nextPlan[date]);
         delete nextPlan[date];
-        removed.push(date);
       }
     }
-    if (removed.length === 0) return;
+    if (removedEntries.length === 0) return;
 
+    const removed = removedEntries.map((e) => e.date);
     this.plan.set(nextPlan);
     const syncedOps = this.syncPlanToCalendarEvents();
-    this.dismissNotice();
     this.persistLocal();
     this.syncCloudBatch({
       deletePlannedDates: removed,
       ...syncedOps,
+    });
+
+    const label =
+      removedEntries.length === 1
+        ? `Removed ${SHORT_DATE_FORMAT.format(parseDate(removedEntries[0].date)!)} from your plan.`
+        : `Removed ${removedEntries.length} days from your plan.`;
+    this.showNotice(label, 'info', {
+      label: 'Undo',
+      onAction: () => {
+        const restoredPlan = { ...this.plan() };
+        for (const entry of removedEntries) {
+          restoredPlan[entry.date] = entry;
+        }
+        this.plan.set(restoredPlan);
+        const restoredOps = this.syncPlanToCalendarEvents();
+        this.persistLocal();
+        this.syncCloudBatch({
+          upsertPlannedDays: removedEntries,
+          ...restoredOps,
+        });
+      },
     });
   }
 

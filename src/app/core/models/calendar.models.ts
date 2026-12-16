@@ -5,8 +5,17 @@ export const DEFAULT_VACATION_YEAR = 2027;
 export const STORAGE_KEY = 'clearday-calendar-v2';
 export const LEGACY_STORAGE_KEYS = ['plano-calendar-v2', 'plano-ferias-2027'];
 export const DURATION_OPTIONS = [10, 30, 60, 120, 180, 240, 300, 360, 480] as const;
+export const REMINDER_OPTIONS = [
+  { value: null, label: 'No reminder' },
+  { value: 0, label: 'At time of event' },
+  { value: 15, label: '15 minutes before' },
+  { value: 30, label: '30 minutes before' },
+  { value: 60, label: '1 hour before' },
+  { value: 1440, label: '1 day before' },
+] as const;
 
 export type RepeatRule = 'none' | 'daily' | 'weekly' | 'monthly' | 'yearly';
+export type RecurrenceScope = 'single' | 'following' | 'all';
 export type ThemeMode = 'dark' | 'light' | 'system';
 export type PlanType = 'vacation' | 'closure';
 
@@ -21,6 +30,7 @@ export interface CalendarEvent {
   id: string;
   title: string;
   date: string;
+  endDate?: string | null;
   categoryId: string;
   allDay: boolean;
   start: string;
@@ -28,6 +38,8 @@ export interface CalendarEvent {
   notes: string;
   repeat: RepeatRule;
   repeatUntil?: string | null;
+  exdates?: string[];
+  reminderMinutes?: number | null;
   sourcePlanDate?: string | null;
   isHoliday?: boolean;
   createdAt?: string;
@@ -39,6 +51,8 @@ export interface CalendarEventOccurrence extends CalendarEvent {
   displayDuration: number;
   occurrenceDate: string;
   occurrenceKey: string;
+  spanDayIndex?: number;
+  spanDayCount?: number;
 }
 
 export interface EventConflict {
@@ -343,6 +357,30 @@ export function normalizeEvents(raw: unknown): CalendarEvent[] {
       event.repeatUntil >= event.date
         ? event.repeatUntil
         : null;
+    const endDate =
+      typeof event.endDate === 'string' &&
+      parseDate(event.endDate) &&
+      event.endDate > event.date
+        ? event.endDate
+        : null;
+    const exdates = Array.isArray(event.exdates)
+      ? [
+          ...new Set(
+            event.exdates.filter(
+              (d): d is string => typeof d === 'string' && Boolean(parseDate(d)),
+            ),
+          ),
+        ]
+          .sort()
+          .slice(0, 200)
+      : [];
+    const reminderMinutes =
+      typeof event.reminderMinutes === 'number' &&
+      Number.isInteger(event.reminderMinutes) &&
+      event.reminderMinutes >= 0 &&
+      event.reminderMinutes <= 10080
+        ? event.reminderMinutes
+        : null;
     const sourcePlanDate =
       typeof event.sourcePlanDate === 'string' && parseDate(event.sourcePlanDate)
         ? event.sourcePlanDate
@@ -353,6 +391,7 @@ export function normalizeEvents(raw: unknown): CalendarEvent[] {
         id: cleanId,
         title: event.title.trim().slice(0, 80),
         date: event.date,
+        endDate,
         categoryId: cleanCategoryId,
         allDay,
         start: allDay ? '' : event.start!,
@@ -360,6 +399,8 @@ export function normalizeEvents(raw: unknown): CalendarEvent[] {
         notes: typeof event.notes === 'string' ? event.notes.slice(0, 500) : '',
         repeat,
         repeatUntil,
+        exdates,
+        reminderMinutes,
         sourcePlanDate,
         createdAt: isValidIsoTimestamp(event.createdAt) ? event.createdAt : nowIso,
         updatedAt: isValidIsoTimestamp(event.updatedAt) ? event.updatedAt : nowIso,

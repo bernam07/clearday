@@ -3,7 +3,7 @@ import { App } from './app';
 import { DEFAULT_CATEGORIES, normalizeEvents } from './core/models/calendar.models';
 import { FirebaseService } from './core/services/firebase.service';
 import { PlannerStoreService } from './core/services/planner-store.service';
-import { buildCalendarIcs } from './core/utils/export.utils';
+import { buildCalendarIcs, parseCalendarIcs } from './core/utils/export.utils';
 import { eventOccurrencesForDate } from './core/utils/recurrence.utils';
 import { WEEK_HOUR_HEIGHT, layoutDayTimedEvents } from './core/utils/week-layout.utils';
 
@@ -652,5 +652,164 @@ describe('App', () => {
 
     expect(toggle?.textContent?.trim()).toBe('24h');
     expect(compiled.querySelectorAll('.week-time-label')).toHaveLength(24);
+  });
+
+  it('renders multi-day events across every covered day', () => {
+    const store = TestBed.inject(PlannerStoreService);
+    store.saveEvent({
+      id: 'trip-algarve',
+      title: 'Algarve trip',
+      date: '2027-08-10',
+      endDate: '2027-08-12',
+      categoryId: 'personal',
+      allDay: true,
+      start: '',
+      duration: 0,
+      notes: '',
+      repeat: 'none',
+    });
+
+    const day1 = eventOccurrencesForDate(store.events()[0], '2027-08-10');
+    const day2 = eventOccurrencesForDate(store.events()[0], '2027-08-11');
+    const day3 = eventOccurrencesForDate(store.events()[0], '2027-08-12');
+    const day4 = eventOccurrencesForDate(store.events()[0], '2027-08-13');
+
+    expect(day1).toHaveLength(1);
+    expect(day1[0].spanDayIndex).toBe(0);
+    expect(day1[0].spanDayCount).toBe(3);
+    expect(day2[0].spanDayIndex).toBe(1);
+    expect(day3[0].spanDayIndex).toBe(2);
+    expect(day4).toHaveLength(0);
+  });
+
+  it('supports single-occurrence and following-occurrence exceptions on recurring events', () => {
+    const store = TestBed.inject(PlannerStoreService);
+    store.saveEvent({
+      id: 'weekly-gym',
+      title: 'Gym',
+      date: '2027-03-01',
+      categoryId: 'personal',
+      allDay: false,
+      start: '18:00',
+      duration: 60,
+      notes: '',
+      repeat: 'weekly',
+    });
+
+    // Skip only 2027-03-08
+    store.deleteEventWithScope('weekly-gym', 'single', '2027-03-08');
+    expect(eventOccurrencesForDate(store.events()[0], '2027-03-01')).toHaveLength(1);
+    expect(eventOccurrencesForDate(store.events()[0], '2027-03-08')).toHaveLength(0);
+    expect(eventOccurrencesForDate(store.events()[0], '2027-03-15')).toHaveLength(1);
+
+    // Edit 2027-03-15 and following to 19:00
+    store.saveEventWithScope(
+      {
+        ...store.events()[0],
+        date: '2027-03-15',
+        start: '19:00',
+      },
+      'following',
+      '2027-03-15',
+    );
+    expect(store.events()).toHaveLength(2);
+    expect(store.events()[0].repeatUntil).toBe('2027-03-14');
+    expect(store.events()[1].date).toBe('2027-03-15');
+    expect(store.events()[1].start).toBe('19:00');
+  });
+
+  it('searches events globally across any month/year and supports Undo on delete', () => {
+    const store = TestBed.inject(PlannerStoreService);
+    store.saveEvent({
+      id: 'future-dentist',
+      title: 'Dentist checkup',
+      date: '2028-11-20',
+      categoryId: 'personal',
+      allDay: false,
+      start: '15:00',
+      duration: 45,
+      notes: 'Bring X-ray',
+      repeat: 'none',
+    });
+
+    store.setSearchQuery('dentist');
+    expect(store.globalSearchResults().some((r) => r.date === '2028-11-20')).toBe(true);
+
+    store.deleteEvent('future-dentist');
+    expect(store.events()).toHaveLength(0);
+    expect(store.noticeAction()?.label).toBe('Undo');
+
+    store.runNoticeAction();
+    expect(store.events()).toHaveLength(1);
+    expect(store.events()[0].id).toBe('future-dentist');
+  });
+
+  it('parses multi-day, recurring, EXDATE, and VALARM events from .ics files', () => {
+    const ics = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'BEGIN:VEVENT',
+      'SUMMARY:Team Retreat',
+      'DTSTART;VALUE=DATE:20270901',
+      'DTEND;VALUE=DATE:20270904',
+      'CATEGORIES:Work',
+      'DESCRIPTION:Offsite\\, bring laptop',
+      'BEGIN:VALARM',
+      'TRIGGER:-PT30M',
+      'END:VALARM',
+      'END:VEVENT',
+      'BEGIN:VEVENT',
+      'SUMMARY:Standup',
+      'DTSTART:20270906T093000',
+      'DTEND:20270906T100000',
+      'RRULE:FREQ=WEEKLY;UNTIL=20271001',
+      'EXDATE:20270913T093000',
+      'END:VEVENT',
+      'END:VCALENDAR',
+    ].join('\r\n');
+
+    const imported = parseCalendarIcs(ics, DEFAULT_CATEGORIES);
+    expect(imported).toHaveLength(2);
+    expect(imported[0].title).toBe('Team Retreat');
+    expect(imported[0].date).toBe('2027-09-01');
+    expect(imported[0].endDate).toBe('2027-09-03');
+    expect(imported[0].categoryId).toBe('work');
+    expect(imported[0].notes).toBe('Offsite, bring laptop');
+    expect(imported[0].reminderMinutes).toBe(30);
+
+    expect(imported[1].title).toBe('Standup');
+    expect(imported[1].start).toBe('09:30');
+    expect(imported[1].duration).toBe(30);
+    expect(imported[1].repeat).toBe('weekly');
+    expect(imported[1].repeatUntil).toBe('2027-10-01');
+    expect(imported[1].exdates).toEqual(['2027-09-13']);
+  });
+
+  it('moves dragged week occurrences and detaches recurring occurrences with Undo', () => {
+    const store = TestBed.inject(PlannerStoreService);
+    store.saveEvent({
+      id: 'recurring-call',
+      title: 'Weekly sync',
+      date: '2027-04-05',
+      categoryId: 'work',
+      allDay: false,
+      start: '10:00',
+      duration: 60,
+      notes: '',
+      repeat: 'weekly',
+    });
+
+    const occ = eventOccurrencesForDate(store.events()[0], '2027-04-12')[0];
+    store.moveEventOccurrence(occ, '2027-04-13', '14:00');
+
+    expect(store.events()).toHaveLength(2);
+    expect(store.events()[0].exdates).toContain('2027-04-12');
+    expect(store.events()[1].date).toBe('2027-04-13');
+    expect(store.events()[1].start).toBe('14:00');
+
+    // Undo restores the original series cleanly
+    store.runNoticeAction();
+    expect(store.events()).toHaveLength(1);
+    expect(store.events()[0].exdates ?? []).not.toContain('2027-04-12');
   });
 });

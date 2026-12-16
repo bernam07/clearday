@@ -12,6 +12,8 @@ import {
   CalendarEvent,
   DURATION_OPTIONS,
   EventConflict,
+  REMINDER_OPTIONS,
+  RecurrenceScope,
   RepeatRule,
 } from '../../core/models/calendar.models';
 import { PlannerStoreService } from '../../core/services/planner-store.service';
@@ -54,7 +56,7 @@ import { findConflictingEvents } from '../../core/utils/recurrence.utils';
 
           <div class="form-row">
             <label class="form-field">
-              Date
+              Start date
               <input
                 type="date"
                 name="eventDate"
@@ -63,6 +65,19 @@ import { findConflictingEvents } from '../../core/utils/recurrence.utils';
                 (ngModelChange)="onDateChange($event)"
               />
             </label>
+            <label class="form-field">
+              End date (optional)
+              <input
+                type="date"
+                name="eventEndDate"
+                [min]="date()"
+                [ngModel]="endDate()"
+                (ngModelChange)="onEndDateChange($event)"
+              />
+            </label>
+          </div>
+
+          <div class="form-row">
             <label class="form-field">
               Calendar
               <select
@@ -78,19 +93,48 @@ import { findConflictingEvents } from '../../core/utils/recurrence.utils';
                 }
               </select>
             </label>
+            <label class="form-field">
+              Reminder
+              <select
+                name="eventReminder"
+                [ngModel]="reminderChoice()"
+                (ngModelChange)="onReminderChange($event)"
+              >
+                @for (opt of reminderOptions; track opt.label) {
+                  <option [value]="opt.value === null ? '' : '' + opt.value">
+                    {{ opt.label }}
+                  </option>
+                }
+              </select>
+            </label>
           </div>
 
-          <label class="all-day-toggle">
-            <input
-              type="checkbox"
-              name="allDay"
-              [ngModel]="allDay()"
-              (ngModelChange)="allDay.set($event)"
-            />
-            <span>All day</span>
-          </label>
+          @if (reminderChoice() !== '' && store.notificationPermission() === 'default') {
+            <div class="reminder-permission-hint">
+              <span>Want OS alerts for this reminder?</span>
+              <button
+                type="button"
+                class="text-button"
+                (click)="store.requestNotificationPermission()"
+              >
+                Enable notifications
+              </button>
+            </div>
+          }
 
-          @if (!allDay()) {
+          @if (!isMultiDay()) {
+            <label class="all-day-toggle">
+              <input
+                type="checkbox"
+                name="allDay"
+                [ngModel]="allDay()"
+                (ngModelChange)="allDay.set($event)"
+              />
+              <span>All day</span>
+            </label>
+          }
+
+          @if (!allDay() && !isMultiDay()) {
             <div class="form-row">
               <label class="form-field">
                 Starts
@@ -177,6 +221,41 @@ import { findConflictingEvents } from '../../core/utils/recurrence.utils';
             ></textarea>
           </label>
 
+          @if (isEditingRecurring()) {
+            <div class="scope-picker" role="radiogroup" aria-label="Recurring edit scope">
+              <span class="scope-label">Apply changes or delete to</span>
+              <div class="segmented-control">
+                <button
+                  type="button"
+                  role="radio"
+                  [class.is-active]="editScope() === 'single'"
+                  [attr.aria-checked]="editScope() === 'single'"
+                  (click)="editScope.set('single')"
+                >
+                  This only
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  [class.is-active]="editScope() === 'following'"
+                  [attr.aria-checked]="editScope() === 'following'"
+                  (click)="editScope.set('following')"
+                >
+                  This &amp; next
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  [class.is-active]="editScope() === 'all'"
+                  [attr.aria-checked]="editScope() === 'all'"
+                  (click)="editScope.set('all')"
+                >
+                  All events
+                </button>
+              </div>
+            </div>
+          }
+
           @if (conflicts().length) {
             <div class="conflict-warning" role="status">
               <strong>Schedule conflict</strong>
@@ -194,6 +273,14 @@ import { findConflictingEvents } from '../../core/utils/recurrence.utils';
         <div class="dialog-actions">
           @if (draftId()) {
             <button class="delete-button" type="button" (click)="remove()">Delete</button>
+            <button
+              class="secondary-button duplicate-button"
+              type="button"
+              title="Duplicate as a new event"
+              (click)="duplicate()"
+            >
+              Duplicate
+            </button>
           }
           <span></span>
           <button class="secondary-button" type="button" (click)="close()">Cancel</button>
@@ -208,13 +295,18 @@ import { findConflictingEvents } from '../../core/utils/recurrence.utils';
 export class EventDialogComponent {
   protected readonly store = inject(PlannerStoreService);
   protected readonly durationOptions = DURATION_OPTIONS;
+  protected readonly reminderOptions = REMINDER_OPTIONS;
 
   private readonly dialogEl = viewChild<ElementRef<HTMLDialogElement>>('dialogEl');
 
   protected readonly isOpen = signal(false);
   protected readonly draftId = signal('');
+  protected readonly originalRepeat = signal<RepeatRule>('none');
+  protected readonly editingOccurrenceDate = signal('');
+  protected readonly editScope = signal<RecurrenceScope>('all');
   protected readonly title = signal('');
   protected readonly date = signal(localDateKey(new Date()));
+  protected readonly endDate = signal('');
   protected readonly categoryId = signal('personal');
   protected readonly allDay = signal(false);
   protected readonly start = signal('09:00');
@@ -223,7 +315,16 @@ export class EventDialogComponent {
   protected readonly notes = signal('');
   protected readonly repeat = signal<RepeatRule>('none');
   protected readonly repeatUntil = signal('');
+  protected readonly reminderChoice = signal('');
   protected readonly formError = signal('');
+
+  protected readonly isMultiDay = computed(
+    () => Boolean(this.endDate() && this.endDate() > this.date()),
+  );
+
+  protected readonly isEditingRecurring = computed(
+    () => Boolean(this.draftId() && this.originalRepeat() !== 'none'),
+  );
 
   protected readonly conflicts = computed<EventConflict[]>(() => {
     if (!this.isOpen()) return [];
@@ -231,12 +332,13 @@ export class EventDialogComponent {
     const dateVal = this.date();
     if (!cleanTitle || !parseDate(dateVal)) return [];
 
+    const effectiveAllDay = this.allDay() || this.isMultiDay();
     const duration =
       this.durationChoice() === 'custom'
         ? Number(this.customDuration())
         : Number(this.durationChoice());
     if (
-      !this.allDay() &&
+      !effectiveAllDay &&
       (!/^([01]\d|2[0-3]):[0-5]\d$/.test(this.start()) ||
         !Number.isInteger(duration) ||
         duration < 1 ||
@@ -249,10 +351,11 @@ export class EventDialogComponent {
       id: this.draftId() || '__draft__',
       title: cleanTitle,
       date: dateVal,
+      endDate: this.isMultiDay() ? this.endDate() : null,
       categoryId: this.categoryId(),
-      allDay: this.allDay(),
-      start: this.allDay() ? '' : this.start(),
-      duration: this.allDay() ? 0 : duration,
+      allDay: effectiveAllDay,
+      start: effectiveAllDay ? '' : this.start(),
+      duration: effectiveAllDay ? 0 : duration,
       notes: '',
       repeat: this.repeat(),
       repeatUntil: this.repeat() !== 'none' && this.repeatUntil() ? this.repeatUntil() : null,
@@ -279,8 +382,12 @@ export class EventDialogComponent {
         .find((category) => !['holiday', 'vacation', 'closure'].includes(category.id))?.id ??
       'personal';
     this.draftId.set('');
+    this.originalRepeat.set('none');
+    this.editingOccurrenceDate.set('');
+    this.editScope.set('all');
     this.title.set('');
     this.date.set(date);
+    this.endDate.set('');
     this.categoryId.set(defaultCategory);
     this.allDay.set(false);
     this.start.set(/^([01]\d|2[0-3]):[0-5]\d$/.test(startTime) ? startTime : '09:00');
@@ -289,17 +396,23 @@ export class EventDialogComponent {
     this.notes.set('');
     this.repeat.set('none');
     this.repeatUntil.set('');
+    this.reminderChoice.set('');
     this.formError.set('');
     this.isOpen.set(true);
     queueMicrotask(() => this.dialogEl()?.nativeElement.showModal());
   }
 
-  openEdit(event: CalendarEvent): void {
+  openEdit(event: CalendarEvent, occurrenceDate?: string): void {
     if (event.isHoliday || event.sourcePlanDate) return;
     const knownDuration = (DURATION_OPTIONS as readonly number[]).includes(event.duration);
+    const activeDate = occurrenceDate && parseDate(occurrenceDate) ? occurrenceDate : event.date;
     this.draftId.set(event.id);
+    this.originalRepeat.set(event.repeat);
+    this.editingOccurrenceDate.set(activeDate);
+    this.editScope.set(event.repeat !== 'none' ? 'single' : 'all');
     this.title.set(event.title);
-    this.date.set(event.date);
+    this.date.set(event.repeat !== 'none' ? activeDate : event.date);
+    this.endDate.set(event.endDate && event.endDate > event.date ? event.endDate : '');
     this.categoryId.set(event.categoryId);
     this.allDay.set(event.allDay);
     this.start.set(event.start || '09:00');
@@ -308,6 +421,11 @@ export class EventDialogComponent {
     this.notes.set(event.notes);
     this.repeat.set(event.repeat);
     this.repeatUntil.set(event.repeatUntil ?? '');
+    this.reminderChoice.set(
+      event.reminderMinutes !== null && event.reminderMinutes !== undefined
+        ? String(event.reminderMinutes)
+        : '',
+    );
     this.formError.set('');
     this.isOpen.set(true);
     queueMicrotask(() => this.dialogEl()?.nativeElement.showModal());
@@ -315,9 +433,32 @@ export class EventDialogComponent {
 
   protected onDateChange(nextDate: string): void {
     this.date.set(nextDate);
+    if (this.endDate() && nextDate && this.endDate() < nextDate) {
+      this.endDate.set('');
+    }
     if (this.repeatUntil() && nextDate && this.repeatUntil() < nextDate) {
       this.repeatUntil.set('');
     }
+  }
+
+  protected onEndDateChange(nextEndDate: string): void {
+    this.endDate.set(nextEndDate);
+    if (nextEndDate && nextEndDate > this.date()) {
+      this.allDay.set(true);
+    }
+  }
+
+  protected onReminderChange(value: string): void {
+    this.reminderChoice.set(value);
+  }
+
+  protected duplicate(): void {
+    this.draftId.set('');
+    this.originalRepeat.set('none');
+    this.editingOccurrenceDate.set('');
+    this.editScope.set('all');
+    this.formError.set('');
+    this.store.showNotice('Duplicated draft. Adjust the date or details and save.', 'info');
   }
 
   protected durationLabel(duration: number): string {
@@ -329,11 +470,14 @@ export class EventDialogComponent {
   protected save(): void {
     const cleanTitle = this.title().trim();
     const dateVal = this.date();
+    const endDateVal = this.endDate();
     const catId = this.categoryId();
+    const effectiveAllDay = this.allDay() || this.isMultiDay();
     const duration =
       this.durationChoice() === 'custom'
         ? Number(this.customDuration())
         : Number(this.durationChoice());
+    const reminderVal = this.reminderChoice() === '' ? null : Number(this.reminderChoice());
 
     if (
       !cleanTitle ||
@@ -344,8 +488,13 @@ export class EventDialogComponent {
       return;
     }
 
+    if (endDateVal && (!parseDate(endDateVal) || endDateVal < dateVal)) {
+      this.formError.set('Choose an end date on or after the start date.');
+      return;
+    }
+
     if (
-      !this.allDay() &&
+      !effectiveAllDay &&
       (!/^([01]\d|2[0-3]):[0-5]\d$/.test(this.start()) ||
         !Number.isInteger(duration) ||
         duration < 1 ||
@@ -365,26 +514,48 @@ export class EventDialogComponent {
     }
 
     const existing = this.store.events().find((e) => e.id === this.draftId());
-    this.store.saveEvent({
+    const normalizedEndDate = endDateVal && endDateVal > dateVal ? endDateVal : null;
+    const payload: CalendarEvent = {
       id: this.draftId() || crypto.randomUUID(),
       title: cleanTitle,
-      date: dateVal,
+      date:
+        this.isEditingRecurring() && this.editScope() === 'all' && existing
+          ? existing.date
+          : dateVal,
+      endDate: normalizedEndDate,
       categoryId: catId,
-      allDay: this.allDay(),
-      start: this.allDay() ? '' : this.start(),
-      duration: this.allDay() ? 0 : duration,
+      allDay: effectiveAllDay,
+      start: effectiveAllDay ? '' : this.start(),
+      duration: effectiveAllDay ? 0 : duration,
       notes: this.notes().trim(),
       repeat: this.repeat(),
       repeatUntil: this.repeat() !== 'none' && this.repeatUntil() ? this.repeatUntil() : null,
+      exdates: existing?.exdates ?? [],
+      reminderMinutes:
+        reminderVal !== null && Number.isInteger(reminderVal) ? reminderVal : null,
       sourcePlanDate: existing?.sourcePlanDate ?? null,
       createdAt: existing?.createdAt,
-    });
+    };
+
+    if (this.isEditingRecurring()) {
+      this.store.saveEventWithScope(payload, this.editScope(), this.editingOccurrenceDate());
+    } else {
+      this.store.saveEvent(payload);
+    }
     this.close();
   }
 
   protected remove(): void {
     if (this.draftId()) {
-      this.store.deleteEvent(this.draftId());
+      if (this.isEditingRecurring()) {
+        this.store.deleteEventWithScope(
+          this.draftId(),
+          this.editScope(),
+          this.editingOccurrenceDate(),
+        );
+      } else {
+        this.store.deleteEvent(this.draftId());
+      }
     }
     this.close();
   }

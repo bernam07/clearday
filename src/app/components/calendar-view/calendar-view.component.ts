@@ -13,9 +13,14 @@ import {
   CalendarEventOccurrence,
   RepeatRule,
 } from '../../core/models/calendar.models';
-import { PlannerStoreService } from '../../core/services/planner-store.service';
+import {
+  GlobalSearchResult,
+  PlannerStoreService,
+} from '../../core/services/planner-store.service';
 import {
   LONG_DATE_FORMAT,
+  SHORT_DATE_FORMAT,
+  dateKeyOffset,
   formatTimeEnd,
   isWeekendDate,
   localDateKey,
@@ -55,30 +60,55 @@ interface WeekColumnViewModel {
         </div>
 
         <div class="calendar-controls">
-          <div class="search-field" [class.has-query]="!!store.searchQuery().trim()">
-            <svg class="search-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <circle cx="7" cy="7" r="4.75" stroke="currentColor" stroke-width="1.6" />
-              <path d="M10.8 10.8L14 14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
-            </svg>
-            <input
-              type="search"
-              placeholder="Search events"
-              aria-label="Search events"
-              [ngModel]="store.searchQuery()"
-              (ngModelChange)="store.setSearchQuery($event)"
-            />
-            @if (store.searchQuery().trim()) {
-              <span class="search-count" aria-live="polite">
-                {{ store.visibleSearchMatchCount() }}
-              </span>
-              <button
-                class="search-clear"
-                type="button"
-                aria-label="Clear search"
-                (click)="store.setSearchQuery('')"
-              >
-                ×
-              </button>
+          <div class="search-wrap">
+            <div class="search-field" [class.has-query]="!!store.searchQuery().trim()">
+              <svg class="search-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <circle cx="7" cy="7" r="4.75" stroke="currentColor" stroke-width="1.6" />
+                <path d="M10.8 10.8L14 14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+              </svg>
+              <input
+                type="search"
+                placeholder="Search all events"
+                aria-label="Search events"
+                [ngModel]="store.searchQuery()"
+                (ngModelChange)="onSearchInput($event)"
+                (focus)="searchFocused.set(true)"
+                (keydown.escape)="clearSearch()"
+              />
+              @if (store.searchQuery().trim()) {
+                <span class="search-count" aria-live="polite">
+                  {{ store.visibleSearchMatchCount() }}
+                </span>
+                <button
+                  class="search-clear"
+                  type="button"
+                  aria-label="Clear search"
+                  (click)="clearSearch()"
+                >
+                  ×
+                </button>
+              }
+            </div>
+
+            @if (searchFocused() && store.searchQuery().trim()) {
+              <div class="search-dropdown" role="listbox" aria-label="Global search results">
+                @for (item of store.globalSearchResults(); track item.key) {
+                  <button
+                    type="button"
+                    class="search-result-item"
+                    [style.--category-color]="store.categoryById(item.categoryId).color"
+                    (click)="jumpToSearchResult(item)"
+                  >
+                    <span class="search-result-dot"></span>
+                    <span class="search-result-main">
+                      <strong>{{ item.title }}</strong>
+                      <small>{{ formatShortDate(item.date) }} · {{ item.timeLabel }}</small>
+                    </span>
+                  </button>
+                } @empty {
+                  <p class="search-empty">No events found across your calendar.</p>
+                }
+              </div>
             }
           </div>
 
@@ -157,7 +187,12 @@ interface WeekColumnViewModel {
 
       <div class="calendar-layout">
         @if (store.calendarView() === 'month') {
-          <section class="month-card" aria-label="Month view">
+          <section
+            class="month-card"
+            aria-label="Month view"
+            (touchstart)="onSwipeStart($event)"
+            (touchend)="onSwipeEnd($event, 'month')"
+          >
             <div class="weekday-row" aria-hidden="true">
               @for (weekday of weekdays; track $index) {
                 <span>{{ weekday }}</span>
@@ -202,11 +237,12 @@ interface WeekColumnViewModel {
                           <button
                             type="button"
                             class="event-chip"
+                            [class.is-multiday]="(event.spanDayCount ?? 1) > 1"
                             [style.--category-color]="store.categoryById(event.categoryId).color"
                             [title]="event.title"
                             (click)="onChipClick($event, event)"
                           >
-                            {{ event.repeat !== 'none' ? '↻ ' : '' }}{{ event.allDay ? event.title : event.displayStart + ' ' + event.title }}
+                            {{ event.repeat !== 'none' ? '↻ ' : '' }}{{ (event.spanDayCount ?? 1) > 1 ? event.title + ' (' + ((event.spanDayIndex ?? 0) + 1) + '/' + event.spanDayCount + ')' : event.allDay ? event.title : event.displayStart + ' ' + event.title }}
                           </button>
                         }
                       }
@@ -221,7 +257,12 @@ interface WeekColumnViewModel {
             </div>
           </section>
         } @else if (store.calendarView() === 'week') {
-          <section class="month-card week-timeline-card" aria-label="Week view">
+          <section
+            class="month-card week-timeline-card"
+            aria-label="Week view"
+            (touchstart)="onSwipeStart($event)"
+            (touchend)="onSwipeEnd($event, 'week')"
+          >
             <div class="week-sticky-top">
               <div class="week-header-row">
                 <div class="week-gutter-header">
@@ -315,10 +356,14 @@ interface WeekColumnViewModel {
                     <button
                       type="button"
                       class="week-hour-slot"
+                      [class.is-drop-target]="dropTargetKey() === col.date + '::' + hour"
                       [style.height.px]="hourHeight"
                       [attr.data-hour]="hour"
                       [attr.aria-label]="'Add event on ' + col.ariaLabel + ' at ' + formatHourLabel(hour)"
                       (click)="onHourSlotClick(col.date, hour)"
+                      (dragover)="onSlotDragOver($event, col.date, hour)"
+                      (dragleave)="onSlotDragLeave(col.date, hour)"
+                      (drop)="onSlotDrop($event, col.date, hour)"
                     ></button>
                   }
 
@@ -338,12 +383,16 @@ interface WeekColumnViewModel {
                         type="button"
                         class="week-event-block"
                         [class.is-compact]="item.compact"
+                        [class.is-dragging]="draggingEvent()?.occurrenceKey === item.event.occurrenceKey"
+                        [draggable]="!item.event.isHoliday && !item.event.sourcePlanDate"
                         [style.--category-color]="store.categoryById(item.event.categoryId).color"
                         [style.top.px]="item.topPx"
                         [style.height.px]="item.heightPx"
                         [style.left.%]="item.leftPercent"
                         [style.width.%]="item.widthPercent"
                         [title]="item.event.title + ' (' + formatEventTime(item.event) + ')'"
+                        (dragstart)="onEventDragStart($event, item.event)"
+                        (dragend)="onEventDragEnd()"
                         (click)="onChipClick($event, item.event)"
                       >
                         <span class="week-event-title">
@@ -532,9 +581,14 @@ export class CalendarViewComponent {
 
   private readonly nowMinutes = signal(this.currentMinutesOfDay());
   protected readonly fullDayOverride = signal<boolean | null>(null);
+  protected readonly searchFocused = signal(false);
+  protected readonly draggingEvent = signal<CalendarEventOccurrence | null>(null);
+  protected readonly dropTargetKey = signal<string | null>(null);
+  private swipeStartX = 0;
+  private swipeStartY = 0;
 
   readonly newEvent = output<{ date: string; start?: string }>();
-  readonly editEvent = output<CalendarEvent>();
+  readonly editEvent = output<CalendarEvent | CalendarEventOccurrence>();
   readonly openCategories = output<void>();
 
   protected readonly hasOffHoursWeekEvent = computed(() => {
@@ -658,8 +712,99 @@ export class CalendarViewComponent {
     return labels[rule];
   }
 
-  protected onChipClick(mouseEvent: MouseEvent, event: CalendarEvent): void {
+  protected onSearchInput(query: string): void {
+    this.store.setSearchQuery(query);
+    this.searchFocused.set(true);
+  }
+
+  protected clearSearch(): void {
+    this.store.setSearchQuery('');
+    this.searchFocused.set(false);
+  }
+
+  protected jumpToSearchResult(result: GlobalSearchResult): void {
+    this.store.selectDate(result.date);
+    this.searchFocused.set(false);
+    this.store.setSearchQuery('');
+    if (result.event && !result.isHoliday && !result.event.sourcePlanDate) {
+      this.editEvent.emit(result.event);
+    }
+  }
+
+  protected formatShortDate(date: string): string {
+    const parsed = parseDate(date);
+    return parsed ? SHORT_DATE_FORMAT.format(parsed) : date;
+  }
+
+  protected onEventDragStart(event: DragEvent, occ: CalendarEventOccurrence): void {
+    if (occ.isHoliday || occ.sourcePlanDate) return;
+    this.draggingEvent.set(occ);
+    event.dataTransfer?.setData('text/plain', occ.id);
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = 'move';
+    }
+  }
+
+  protected onEventDragEnd(): void {
+    this.draggingEvent.set(null);
+    this.dropTargetKey.set(null);
+  }
+
+  protected onSlotDragOver(event: DragEvent, date: string, hour: number): void {
+    if (!this.draggingEvent()) return;
+    event.preventDefault();
+    if (event.dataTransfer) {
+      event.dataTransfer.dropEffect = 'move';
+    }
+    this.dropTargetKey.set(`${date}::${hour}`);
+  }
+
+  protected onSlotDragLeave(date: string, hour: number): void {
+    if (this.dropTargetKey() === `${date}::${hour}`) {
+      this.dropTargetKey.set(null);
+    }
+  }
+
+  protected onSlotDrop(event: DragEvent, date: string, hour: number): void {
+    event.preventDefault();
+    const dragged = this.draggingEvent();
+    this.draggingEvent.set(null);
+    this.dropTargetKey.set(null);
+    if (!dragged) return;
+    this.store.moveEventOccurrence(dragged, date, this.formatHourLabel(hour));
+  }
+
+  protected onSwipeStart(event: TouchEvent): void {
+    if (event.touches.length !== 1) return;
+    this.swipeStartX = event.touches[0].clientX;
+    this.swipeStartY = event.touches[0].clientY;
+  }
+
+  protected onSwipeEnd(event: TouchEvent, view: 'month' | 'week'): void {
+    if (event.changedTouches.length !== 1) return;
+    const dx = event.changedTouches[0].clientX - this.swipeStartX;
+    const dy = event.changedTouches[0].clientY - this.swipeStartY;
+    if (Math.abs(dx) < 56 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+
+    const direction = dx < 0 ? 1 : -1;
+    if (view === 'week' && typeof window !== 'undefined' && window.innerWidth <= 740) {
+      const current = parseDate(this.store.selectedDate());
+      if (current) {
+        this.store.selectDate(dateKeyOffset(current, direction));
+      }
+      return;
+    }
+
+    if (direction > 0) {
+      this.store.nextPeriod();
+    } else {
+      this.store.previousPeriod();
+    }
+  }
+
+  protected onChipClick(mouseEvent: MouseEvent, event: CalendarEvent | CalendarEventOccurrence): void {
     mouseEvent.stopPropagation();
+    if (event.isHoliday || event.sourcePlanDate) return;
     this.editEvent.emit(event);
   }
 

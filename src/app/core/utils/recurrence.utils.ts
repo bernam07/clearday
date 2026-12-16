@@ -10,6 +10,7 @@ export function recurringOccurrenceDate(event: CalendarEvent, dateKey: string): 
   const occurrenceDate = parseDate(dateKey);
   if (!eventDate || !occurrenceDate || dateKey < event.date) return null;
   if (event.repeatUntil && dateKey > event.repeatUntil) return null;
+  if (event.exdates?.includes(dateKey)) return null;
 
   const dayDifference = Math.round(
     (Date.UTC(occurrenceDate.getFullYear(), occurrenceDate.getMonth(), occurrenceDate.getDate()) -
@@ -47,6 +48,19 @@ export function recurringOccurrenceDate(event: CalendarEvent, dateKey: string): 
   return occurs ? dateKey : null;
 }
 
+export function eventSpanDays(event: CalendarEvent): number {
+  if (!event.endDate || event.endDate <= event.date) return 1;
+  const start = parseDate(event.date);
+  const end = parseDate(event.endDate);
+  if (!start || !end) return 1;
+  const diff = Math.round(
+    (Date.UTC(end.getFullYear(), end.getMonth(), end.getDate()) -
+      Date.UTC(start.getFullYear(), start.getMonth(), start.getDate())) /
+      (24 * 60 * 60 * 1000),
+  );
+  return Math.max(1, Math.min(366, diff + 1));
+}
+
 export function eventOccurrencesForDate(
   event: CalendarEvent,
   date: string,
@@ -54,18 +68,25 @@ export function eventOccurrencesForDate(
   const requestedDate = parseDate(date);
   if (!requestedDate) return [];
 
-  if (event.allDay) {
-    const occurrenceDate = recurringOccurrenceDate(event, date);
-    if (!occurrenceDate) return [];
-    return [
-      {
+  const spanDays = eventSpanDays(event);
+  if (event.allDay || spanDays > 1) {
+    const results: CalendarEventOccurrence[] = [];
+    for (let offset = 0; offset < spanDays; offset++) {
+      const candidateStart = offset === 0 ? date : dateKeyOffset(requestedDate, -offset);
+      const occurrenceDate = recurringOccurrenceDate(event, candidateStart);
+      if (!occurrenceDate) continue;
+      results.push({
         ...event,
+        allDay: true,
         displayStart: '',
         displayDuration: 0,
         occurrenceDate,
-        occurrenceKey: `${event.id}::${occurrenceDate}::allday`,
-      },
-    ];
+        occurrenceKey: `${event.id}::${occurrenceDate}::day${offset}`,
+        spanDayIndex: offset,
+        spanDayCount: spanDays,
+      });
+    }
+    return results;
   }
 
   const [hours, minutes] = event.start.split(':').map(Number);
@@ -149,7 +170,13 @@ export function findConflictingEvents(
   for (const date of startDates) {
     const parsedDate = parseDate(date);
     if (!parsedDate) continue;
-    const offsets = !draft.allDay && draft.duration > 0 ? [0, 1] : [0];
+    const span = eventSpanDays(draft);
+    const offsets =
+      span > 1
+        ? Array.from({ length: Math.min(span, 60) }, (_, idx) => idx)
+        : !draft.allDay && draft.duration > 0
+          ? [0, 1]
+          : [0];
     for (const dayOffset of offsets) {
       const collisionDate = dayOffset === 0 ? date : dateKeyOffset(parsedDate, dayOffset);
       const candidateOccurrences = eventOccurrencesForDate(draft, collisionDate);

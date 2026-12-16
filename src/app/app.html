@@ -101,15 +101,26 @@
         role="status"
         aria-live="polite"
       >
-        <span>{{ store.notice() }}</span>
-        <button
-          class="notice-dismiss"
-          type="button"
-          aria-label="Dismiss notification"
-          (click)="store.dismissNotice()"
-        >
-          ×
-        </button>
+        <span class="notice-text">{{ store.notice() }}</span>
+        <div class="notice-controls">
+          @if (store.noticeAction(); as action) {
+            <button
+              class="notice-action-btn"
+              type="button"
+              (click)="store.runNoticeAction()"
+            >
+              {{ action.label }}
+            </button>
+          }
+          <button
+            class="notice-dismiss"
+            type="button"
+            aria-label="Dismiss notification"
+            (click)="store.dismissNotice()"
+          >
+            ×
+          </button>
+        </div>
       </div>
     }
 
@@ -123,6 +134,57 @@
       <app-vacation-planner (openSettings)="openSettings()" />
     }
   </main>
+
+  <nav class="mobile-bottom-nav" aria-label="Quick navigation">
+    <button
+      type="button"
+      class="mobile-nav-item"
+      [class.is-active]="store.activeTab() === 'calendar'"
+      (click)="store.switchTab('calendar')"
+    >
+      <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+        <rect x="3" y="4.5" width="14" height="12.5" rx="2.5" stroke="currentColor" stroke-width="1.6" />
+        <path d="M3 8.5h14M6.5 2.5v3M13.5 2.5v3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+      </svg>
+      <span>Calendar</span>
+    </button>
+
+    <button
+      type="button"
+      class="mobile-nav-fab"
+      aria-label="New event"
+      (click)="openNewEvent()"
+    >
+      <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+        <path d="M10 4v12M4 10h12" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" />
+      </svg>
+    </button>
+
+    <button
+      type="button"
+      class="mobile-nav-item"
+      [class.is-active]="store.activeTab() === 'vacations'"
+      (click)="store.switchTab('vacations')"
+    >
+      <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+        <circle cx="10" cy="10" r="3.5" stroke="currentColor" stroke-width="1.6" />
+        <path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M15.3 4.7l-1.4 1.4M6.1 13.9l-1.4 1.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+      </svg>
+      <span>Vacations</span>
+    </button>
+
+    <button
+      type="button"
+      class="mobile-nav-item"
+      (click)="openSettings()"
+    >
+      <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+        <circle cx="10" cy="10" r="2.75" stroke="currentColor" stroke-width="1.6" />
+        <path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M15.3 4.7l-1.4 1.4M6.1 13.9l-1.4 1.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+      </svg>
+      <span>Settings</span>
+    </button>
+  </nav>
 
   <app-event-dialog />
   <app-category-dialog />
