@@ -1589,6 +1589,198 @@ button.agenda-event:hover {
   line-height: 1.55;
 }
 
+.vacation-intro-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ledger-controls-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ledger-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.ledger-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-subtle);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 620;
+}
+
+.ledger-badge.is-ok {
+  background: var(--emerald-bg);
+  color: var(--emerald);
+}
+
+.ledger-badge.is-warning {
+  background: var(--amber-bg);
+  color: var(--amber);
+}
+
+.planner-tools-drawer {
+  margin-top: 16px;
+  padding: 18px 20px;
+}
+
+.tools-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.tools-block {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+}
+
+.tools-block h3 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 730;
+}
+
+.tools-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.tools-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.tools-actions .secondary-button {
+  min-height: 32px;
+  padding: 0 11px;
+  font-size: 12px;
+}
+
+.scenario-save-row {
+  display: flex;
+  gap: 7px;
+}
+
+.scenario-save-row input {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface-input);
+  font-size: 12.5px;
+}
+
+.scenario-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.scenario-chip {
+  display: inline-flex;
+  align-items: center;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface-solid);
+}
+
+.scenario-load {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 0;
+  background: transparent;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.scenario-load:hover {
+  background: var(--surface-hover);
+}
+
+.scenario-load small {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.scenario-delete {
+  width: 24px;
+  height: 26px;
+  border: 0;
+  border-left: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.scenario-delete:hover {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.extra-mode-select {
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface-subtle);
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.extra-mode-select option {
+  background: var(--surface-solid);
+  color: var(--ink);
+}
+
+.portion-switcher {
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--surface-subtle);
+}
+
+.portion-switcher button {
+  min-height: 28px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.portion-switcher button.is-active {
+  background: var(--surface-solid);
+  color: var(--ink);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+
 .year-picker select {
   min-height: 40px;
   padding: 8px 16px;
@@ -1832,6 +2024,136 @@ button.agenda-event:hover {
 .approved-dot {
   background: transparent;
   box-shadow: inset 0 0 0 2px var(--emerald);
+}
+
+.requested-dot {
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.remote-dot {
+  background: #2e9e8f;
+}
+
+.training-dot {
+  background: #9a65d8;
+}
+
+.travel-dot {
+  background: #3a89c9;
+}
+
+.leave-dot {
+  background: #8a97a8;
+}
+
+.school-dot {
+  background: var(--sun);
+  opacity: 0.4;
+}
+
+.partner-dot {
+  background: #e26d8a;
+}
+
+.partner-banner,
+.work-conflicts-card {
+  display: grid;
+  gap: 6px;
+  padding: 11px 12px;
+  border-radius: 11px;
+  font-size: 12px;
+}
+
+.partner-banner {
+  border: 1px solid rgba(226, 109, 138, 0.35);
+  background: rgba(226, 109, 138, 0.12);
+}
+
+.partner-banner-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.work-conflicts-card {
+  border: 1px solid var(--amber-border);
+  background: var(--amber-bg);
+}
+
+.conflict-list {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.conflict-jump {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 7px;
+  border: 0;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--surface-solid) 72%, transparent);
+  color: var(--ink);
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.conflict-jump:hover {
+  background: var(--surface-solid);
+}
+
+.conflict-jump span {
+  color: var(--amber);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.conflict-jump strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.block-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.portion-pill,
+.layer-pill {
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-subtle);
+  color: var(--ink-secondary);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.request-chip-button {
+  flex-shrink: 0;
+  padding: 4px 7px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.request-chip-button.is-requested {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .selection-section {
@@ -2160,14 +2482,69 @@ button.agenda-event:hover {
   font-weight: 720;
 }
 
+.vacation-day.vacation.half-am {
+  background: linear-gradient(135deg, var(--vacation-solid) 50%, var(--vacation-bg) 50%);
+}
+
+.vacation-day.vacation.half-pm {
+  background: linear-gradient(315deg, var(--vacation-solid) 50%, var(--vacation-bg) 50%);
+}
+
 .vacation-day.closure {
   background: var(--closure-solid);
   color: #ffffff;
   font-weight: 720;
 }
 
+.vacation-day.remote {
+  background: rgba(46, 158, 143, 0.22);
+  color: #2e9e8f;
+  font-weight: 700;
+}
+
+.vacation-day.training {
+  background: rgba(154, 101, 216, 0.22);
+  color: #9a65d8;
+  font-weight: 700;
+}
+
+.vacation-day.travel {
+  background: rgba(58, 137, 201, 0.22);
+  color: #3a89c9;
+  font-weight: 700;
+}
+
+.vacation-day.leave {
+  background: var(--surface-hover);
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.vacation-day.vacation.requested {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
 .vacation-day.vacation.approved {
   box-shadow: inset 0 0 0 2px var(--emerald);
+}
+
+.vacation-day.school-break:not(.vacation):not(.closure):not(.holiday) {
+  background: color-mix(in srgb, var(--sun) 11%, transparent);
+}
+
+.vacation-day.partner-off {
+  position: relative;
+}
+
+.vacation-day.partner-off::after {
+  content: "";
+  position: absolute;
+  right: 5px;
+  bottom: 2px;
+  left: 5px;
+  height: 3px;
+  border-radius: 99px;
+  background: #e26d8a;
 }
 
 .bridge-suggestions {
@@ -2954,20 +3331,26 @@ dialog.confirm-dialog {
   }
 
   .topbar {
-    padding: 9px 11px 9px 13px;
-    border-radius: 16px;
+    padding: 8px 12px;
+    border-radius: 15px;
+    flex-wrap: nowrap;
     gap: 10px;
   }
 
   .topbar-left {
-    width: 100%;
-    justify-content: space-between;
+    width: auto;
     gap: 10px;
   }
 
+  .topbar .tabs,
+  .topbar .settings-trigger,
+  .calendar-controls > .primary-button {
+    display: none;
+  }
+
   .topbar-actions {
-    width: 100%;
-    justify-content: space-between;
+    width: auto;
+    justify-content: flex-end;
   }
 
   .month-title-wrap h1,
@@ -3047,7 +3430,8 @@ dialog.confirm-dialog {
   }
 
   .bridge-list,
-  .holiday-list {
+  .holiday-list,
+  .tools-grid {
     grid-template-columns: 1fr;
   }
 
@@ -3144,6 +3528,53 @@ dialog.confirm-dialog {
   .dialog-actions .delete-button {
     padding: 0 10px;
     font-size: 12.5px;
+  }
+}
+
+@media print {
+  @page {
+    size: landscape;
+    margin: 10mm;
+  }
+
+  body {
+    background: #ffffff !important;
+    color: #111827 !important;
+  }
+
+  .topbar,
+  .mobile-bottom-nav,
+  .notice-banner,
+  .print-hide {
+    display: none !important;
+  }
+
+  .app-shell {
+    width: 100% !important;
+    padding: 0 !important;
+  }
+
+  .panel-surface,
+  .allowance-ledger,
+  .calendar-panel {
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    background: #ffffff !important;
+    border-color: #d1d5db !important;
+  }
+
+  .vacation-layout {
+    grid-template-columns: 1fr 240px !important;
+    gap: 12px !important;
+  }
+
+  .vacation-calendar {
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+  }
+
+  .settings-panel {
+    position: static !important;
   }
 }
 

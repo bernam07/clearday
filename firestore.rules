@@ -23,6 +23,9 @@ rules_version = '2';
 //            - month: int (1..12)
 //            - day: int (1..31)
 //      - includeCarnival: bool (optional) - whether to include Carnival holiday
+//      - includeAzores: bool (optional) - whether to include Azores regional holiday
+//      - includeMadeira: bool (optional) - whether to include Madeira regional holiday
+//      - showSchoolBreaks: bool (optional) - whether to overlay Portugal school breaks
 //      - updatedAt: string (required, ISO 8601 timestamp, 20..40 chars)
 //
 // 2. Collection: /users/{userId}/events/{eventId}
@@ -52,8 +55,13 @@ rules_version = '2';
 //    Fields:
 //      - date: string (required, must equal dateKey, YYYY-MM-DD)
 //      - year: int (required, 2020..2100, must match YYYY prefix of date)
-//      - type: string (required, enum: 'vacation' | 'closure')
-//      - approved: bool (required; must be false when type == 'closure')
+//      - type: string (required, enum: 'vacation' | 'closure' | 'remote' | 'training' | 'travel' | 'leave')
+//      - approved: bool (required; only 'vacation' may be true; all other types must be false)
+//      - portion: string (optional, enum: 'full' | 'am' | 'pm'; if present and type != 'vacation', must be 'full')
+//      - status: string (optional, enum: 'draft' | 'requested' | 'approved';
+//          if present and type != 'vacation', must be 'draft';
+//          if present and approved == true, must be 'approved';
+//          if present and approved == false, must be 'draft' or 'requested')
 //      - note: string (required, 0..120 chars)
 //      - updatedAt: string (required, ISO 8601 timestamp, 20..40 chars)
 //
@@ -189,6 +197,29 @@ service cloud.firestore {
         );
     }
 
+    // Validate optional planned day portion ('full' | 'am' | 'pm'; non-vacation must be 'full')
+    function isValidPlannedDayPortion(data) {
+      return !('portion' in data) ||
+        (
+          data.portion is string &&
+          data.portion in ['full', 'am', 'pm'] &&
+          (data.type == 'vacation' || data.portion == 'full')
+        );
+    }
+
+    // Validate optional planned day status ('draft' | 'requested' | 'approved')
+    // consistent with type and approved flag
+    function isValidPlannedDayStatus(data) {
+      return !('status' in data) ||
+        (
+          data.status is string &&
+          data.status in ['draft', 'requested', 'approved'] &&
+          (data.type == 'vacation' || data.status == 'draft') &&
+          (data.approved == false || data.status == 'approved') &&
+          (data.approved == true || data.status != 'approved')
+        );
+    }
+
     // ===============================================================
     // Domain Validators (Called in BOTH create and update rules)
     // ===============================================================
@@ -202,6 +233,9 @@ service cloud.firestore {
           'theme',
           'municipalHoliday',
           'includeCarnival',
+          'includeAzores',
+          'includeMadeira',
+          'showSchoolBreaks',
           'updatedAt'
         ]) &&
         hasRequiredFields(data, [
@@ -226,6 +260,9 @@ service cloud.firestore {
         data.theme in ['dark', 'light', 'system'] &&
         isValidMunicipalHoliday(data) &&
         isValidOptionalBool(data, 'includeCarnival') &&
+        isValidOptionalBool(data, 'includeAzores') &&
+        isValidOptionalBool(data, 'includeMadeira') &&
+        isValidOptionalBool(data, 'showSchoolBreaks') &&
         isValidIsoTimestamp(data.updatedAt);
     }
 
@@ -293,6 +330,8 @@ service cloud.firestore {
           'year',
           'type',
           'approved',
+          'portion',
+          'status',
           'note',
           'updatedAt'
         ]) &&
@@ -311,9 +350,11 @@ service cloud.firestore {
         data.year <= 2100 &&
         data.date[0:4] == string(data.year) &&
         data.type is string &&
-        data.type in ['vacation', 'closure'] &&
+        data.type in ['vacation', 'closure', 'remote', 'training', 'travel', 'leave'] &&
         data.approved is bool &&
-        (data.type != 'closure' || data.approved == false) &&
+        (data.type == 'vacation' || data.approved == false) &&
+        isValidPlannedDayPortion(data) &&
+        isValidPlannedDayStatus(data) &&
         validStringLength(data.note, 0, 120) &&
         isValidIsoTimestamp(data.updatedAt);
     }

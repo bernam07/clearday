@@ -1,12 +1,14 @@
-import type {
-  BridgeSuggestion,
-  HolidayOptions,
-  PlannedBlock,
-  PlannedDay,
+import {
+  type BridgeSuggestion,
+  type HolidayOptions,
+  type PlannedBlock,
+  type PlannedDay,
+  dayWeight,
 } from '../models/calendar.models';
 import { dateKeyOffset, pad, parseDate } from './date.utils';
 
 const holidayCache = new Map<string, Record<string, string>>();
+const schoolBreakCache = new Map<number, Set<string>>();
 
 export function easterSunday(year: number): Date {
   const a = year % 19;
@@ -33,7 +35,7 @@ export function holidaysForYear(
   const muniKey = options?.municipalHoliday
     ? `${options.municipalHoliday.month}-${options.municipalHoliday.day}-${options.municipalHoliday.name}`
     : 'none';
-  const cacheKey = `${year}|${options?.includeCarnival ? '1' : '0'}|${muniKey}`;
+  const cacheKey = `${year}|${options?.includeCarnival ? '1' : '0'}|${options?.includeAzores ? '1' : '0'}|${options?.includeMadeira ? '1' : '0'}|${muniKey}`;
   const cached = holidayCache.get(cacheKey);
   if (cached) return cached;
 
@@ -58,6 +60,14 @@ export function holidaysForYear(
     entries.push([dateKeyOffset(easter, -47), 'Carnival Tuesday']);
   }
 
+  if (options?.includeAzores) {
+    entries.push([dateKeyOffset(easter, 50), 'Azores Day']);
+  }
+
+  if (options?.includeMadeira) {
+    entries.push([`${year}-07-01`, 'Madeira Day']);
+  }
+
   if (options?.municipalHoliday) {
     const { month, day, name } = options.municipalHoliday;
     const dateKey = `${year}-${pad(month)}-${pad(day)}`;
@@ -69,6 +79,53 @@ export function holidaysForYear(
   const map = Object.fromEntries(entries);
   holidayCache.set(cacheKey, map);
   return map;
+}
+
+export function schoolBreakDatesForYear(year: number): Set<string> {
+  const cached = schoolBreakCache.get(year);
+  if (cached) return cached;
+
+  const set = new Set<string>();
+  const addRange = (start: Date, end: Date): void => {
+    const cursor = new Date(start);
+    while (cursor <= end) {
+      const key = dateKeyOffset(cursor, 0);
+      if (key.startsWith(`${year}-`)) set.add(key);
+      cursor.setDate(cursor.getDate() + 1);
+    }
+  };
+
+  const easter = easterSunday(year);
+  // New Year break (Jan 1 - Jan 3)
+  addRange(new Date(year, 0, 1, 12), new Date(year, 0, 3, 12));
+  // Carnival break (Mon-Wed around Carnival Tuesday)
+  addRange(parseDate(dateKeyOffset(easter, -48))!, parseDate(dateKeyOffset(easter, -46))!);
+  // Easter school break (Palm Sunday week through Easter week)
+  addRange(parseDate(dateKeyOffset(easter, -7))!, parseDate(dateKeyOffset(easter, 7))!);
+  // Summer school break (July 1 - August 31)
+  addRange(new Date(year, 6, 1, 12), new Date(year, 7, 31, 12));
+  // Christmas school break (Dec 18 - Dec 31)
+  addRange(new Date(year, 11, 18, 12), new Date(year, 11, 31, 12));
+
+  schoolBreakCache.set(year, set);
+  return set;
+}
+
+export function nextWorkingDayAfter(dateKey: string, options?: HolidayOptions): string {
+  const base = parseDate(dateKey);
+  if (!base) return dateKey;
+  for (let step = 1; step <= 14; step += 1) {
+    const candidate = dateKeyOffset(base, step);
+    const parsed = parseDate(candidate)!;
+    if (
+      parsed.getDay() !== 0 &&
+      parsed.getDay() !== 6 &&
+      !holidaysForYear(parsed.getFullYear(), options)[candidate]
+    ) {
+      return candidate;
+    }
+  }
+  return dateKeyOffset(base, 1);
 }
 
 export function makeBridgeSuggestions(
@@ -125,11 +182,90 @@ export function makeBridgeSuggestions(
 
       if (daysOff < 4) continue;
       const key = leaveDates.join(',');
-      const suggestion: BridgeSuggestion = { holidayName, holidayDate, leaveDates, daysOff };
+      const ratio = Math.round((daysOff / leaveDates.length) * 10) / 10;
+      const suggestion: BridgeSuggestion = {
+        holidayName,
+        holidayDate,
+        leaveDates,
+        daysOff,
+        ratio,
+      };
       const previous = suggestions.get(key);
       if (!previous || suggestion.daysOff > previous.daysOff) {
         suggestions.set(key, suggestion);
       }
+    }
+  }
+
+  // Multi-holiday stretch combos (e.g., Freedom Day + Labour Day, Corpus Christi + Portugal Day, Dec 1 + Dec 8)
+  const sortedHolidays = Object.entries(holidays).sort(([a], [b]) => a.localeCompare(b));
+  for (let i = 0; i < sortedHolidays.length - 1; i += 1) {
+    const [firstDate, firstName] = sortedHolidays[i];
+    const [secondDate, secondName] = sortedHolidays[i + 1];
+    const d1 = parseDate(firstDate);
+    const d2 = parseDate(secondDate);
+    if (!d1 || !d2) continue;
+    const gapDays = Math.round(
+      (Date.UTC(d2.getFullYear(), d2.getMonth(), d2.getDate()) -
+        Date.UTC(d1.getFullYear(), d1.getMonth(), d1.getDate())) /
+        (24 * 60 * 60 * 1000),
+    );
+    if (gapDays < 2 || gapDays > 10) continue;
+
+    const needed: string[] = [];
+    let blocked = false;
+    for (let offset = 1; offset < gapDays; offset += 1) {
+      const k = dateKeyOffset(d1, offset);
+      const p = parseDate(k)!;
+      if ([0, 6].includes(p.getDay()) || holidays[k]) continue;
+      if (plan[k]) {
+        blocked = true;
+        break;
+      }
+      needed.push(k);
+    }
+    if (blocked || needed.length < 2 || needed.length > 5) continue;
+
+    const selected = new Set(needed);
+    const isDayOff = (date: string): boolean => {
+      const parsed = parseDate(date)!;
+      return (
+        [0, 6].includes(parsed.getDay()) ||
+        !!holidaysForYear(parsed.getFullYear(), options)[date] ||
+        !!plan[date] ||
+        selected.has(date)
+      );
+    };
+    let startC = d1;
+    let endC = d2;
+    for (let s = 0; s < 5; s += 1) {
+      const prev = dateKeyOffset(startC, -1);
+      if (!isDayOff(prev)) break;
+      startC = parseDate(prev)!;
+    }
+    for (let s = 0; s < 5; s += 1) {
+      const next = dateKeyOffset(endC, 1);
+      if (!isDayOff(next)) break;
+      endC = parseDate(next)!;
+    }
+    const daysOff =
+      Math.round(
+        (Date.UTC(endC.getFullYear(), endC.getMonth(), endC.getDate()) -
+          Date.UTC(startC.getFullYear(), startC.getMonth(), startC.getDate())) /
+          (24 * 60 * 60 * 1000),
+      ) + 1;
+
+    if (daysOff >= 8) {
+      const key = needed.join(',');
+      const ratio = Math.round((daysOff / needed.length) * 10) / 10;
+      suggestions.set(key, {
+        holidayName: `${firstName} + ${secondName}`,
+        holidayDate: `${firstDate}+${secondDate}`,
+        leaveDates: needed,
+        daysOff,
+        ratio,
+        isMultiHoliday: true,
+      });
     }
   }
 
@@ -139,12 +275,11 @@ export function makeBridgeSuggestions(
     const existing = bestPerHoliday.get(candidate.holidayDate);
     if (
       !existing ||
-      candidate.daysOff > existing.daysOff ||
-      (candidate.daysOff === existing.daysOff &&
-        candidate.leaveDates.length < existing.leaveDates.length) ||
-      (candidate.daysOff === existing.daysOff &&
-        candidate.leaveDates.length === existing.leaveDates.length &&
-        candidate.leaveDates[0].localeCompare(existing.leaveDates[0]) < 0)
+      candidate.ratio > existing.ratio ||
+      (candidate.ratio === existing.ratio && candidate.daysOff > existing.daysOff) ||
+      (candidate.ratio === existing.ratio &&
+        candidate.daysOff === existing.daysOff &&
+        candidate.leaveDates.length < existing.leaveDates.length)
     ) {
       bestPerHoliday.set(candidate.holidayDate, candidate);
     }
@@ -153,6 +288,7 @@ export function makeBridgeSuggestions(
   return [...bestPerHoliday.values()]
     .sort(
       (first, second) =>
+        second.ratio - first.ratio ||
         second.daysOff - first.daysOff ||
         first.leaveDates.length - second.leaveDates.length ||
         first.holidayDate.localeCompare(second.holidayDate),
@@ -237,14 +373,21 @@ export function groupPlannedBlocks(
           (24 * 60 * 60 * 1000),
       ) + 1;
 
+    const workdays = group.reduce((sum, entry) => sum + dayWeight(entry), 0);
+    const returnDate = nextWorkingDayAfter(last.date, options);
+
     return {
       startDate: first.date,
       endDate: last.date,
-      workdays: group.length,
+      returnDate,
+      workdays,
       totalDaysOff,
       dates: group.map((d) => d.date),
       type: first.type,
       allApproved: first.type === 'vacation' && group.every((d) => d.approved),
+      allRequested:
+        first.type === 'vacation' &&
+        group.every((d) => d.approved || d.status === 'requested'),
     };
   });
 }

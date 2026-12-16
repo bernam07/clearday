@@ -81,14 +81,38 @@ import {
           </section>
 
           <section class="settings-group" aria-labelledby="settings-holidays-heading">
-            <h3 id="settings-holidays-heading">Portugal holidays</h3>
+            <h3 id="settings-holidays-heading">Portugal holidays &amp; calendar layers</h3>
             <label class="toggle-row">
               <input
                 type="checkbox"
                 [ngModel]="store.includeCarnival()"
                 (ngModelChange)="store.setIncludeCarnival($event)"
               />
-              <span>Include Carnival Tuesday as a holiday</span>
+              <span>Include Carnival Tuesday</span>
+            </label>
+            <label class="toggle-row">
+              <input
+                type="checkbox"
+                [ngModel]="store.includeAzores()"
+                (ngModelChange)="store.setIncludeAzores($event)"
+              />
+              <span>Include Azores Regional Day (Pentecost Monday)</span>
+            </label>
+            <label class="toggle-row">
+              <input
+                type="checkbox"
+                [ngModel]="store.includeMadeira()"
+                (ngModelChange)="store.setIncludeMadeira($event)"
+              />
+              <span>Include Madeira Regional Day (1 July)</span>
+            </label>
+            <label class="toggle-row">
+              <input
+                type="checkbox"
+                [ngModel]="store.showSchoolBreaks()"
+                (ngModelChange)="store.setShowSchoolBreaks($event)"
+              />
+              <span>Highlight Portugal school breaks in Vacation Planner</span>
             </label>
             <label class="form-field compact-field">
               Municipal holiday

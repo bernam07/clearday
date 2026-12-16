@@ -1,6 +1,8 @@
 import type {
   CalendarCategory,
   CalendarEvent,
+  PartnerOverlay,
+  PlannedDay,
   RepeatRule,
   StoredData,
 } from '../models/calendar.models';
@@ -167,6 +169,117 @@ export function exportCalendarIcs(
     buildCalendarIcs(events, categories),
     'text/calendar;charset=utf-8',
   );
+}
+
+export function buildOutOfOfficeIcs(days: PlannedDay[], year: number): string {
+  const dtStamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
+  const lines: string[] = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//ClearDay//Out of Office//EN',
+    'CALSCALE:GREGORIAN',
+    `X-WR-CALNAME:Out of Office ${year}`,
+  ];
+
+  for (const day of days) {
+    if (!day.date.startsWith(`${year}-`)) continue;
+    if (day.type !== 'vacation' && day.type !== 'closure') continue;
+    if (day.type === 'vacation' && !day.approved) continue;
+
+    lines.push('BEGIN:VEVENT');
+    lines.push(`UID:ooo-${day.date}@clearday-pt.web.app`);
+    lines.push(`DTSTAMP:${dtStamp}`);
+    const label =
+      day.note || (day.type === 'vacation' ? 'Out of Office (Vacation)' : 'Office closure');
+    lines.push(`SUMMARY:${escapeIcsText(label)}`);
+    lines.push('TRANSP:OPAQUE');
+    lines.push('X-MICROSOFT-CDO-BUSYSTATUS:OOF');
+
+    if (day.type === 'vacation' && day.portion === 'am') {
+      lines.push(`DTSTART:${toIcsDateTime(day.date, '09:00')}`);
+      lines.push(`DTEND:${toIcsDateTime(day.date, '13:00')}`);
+    } else if (day.type === 'vacation' && day.portion === 'pm') {
+      lines.push(`DTSTART:${toIcsDateTime(day.date, '14:00')}`);
+      lines.push(`DTEND:${toIcsDateTime(day.date, '18:00')}`);
+    } else {
+      const nextDay = parseDate(day.date) ? dateKeyOffset(parseDate(day.date)!, 1) : day.date;
+      lines.push(`DTSTART;VALUE=DATE:${toIcsDate(day.date)}`);
+      lines.push(`DTEND;VALUE=DATE:${toIcsDate(nextDay)}`);
+    }
+    lines.push('END:VEVENT');
+  }
+
+  lines.push('END:VCALENDAR');
+  return lines.join('\r\n');
+}
+
+export function exportOutOfOfficeIcs(days: PlannedDay[], year: number): void {
+  triggerDownload(
+    `clearday-ooo-${year}.ics`,
+    buildOutOfOfficeIcs(days, year),
+    'text/calendar;charset=utf-8',
+  );
+}
+
+export function exportPartnerDatesJson(year: number, plan: Record<string, PlannedDay>): void {
+  const dates = Object.values(plan)
+    .filter(
+      (entry) =>
+        entry.date.startsWith(`${year}-`) &&
+        (entry.type === 'vacation' || entry.type === 'closure'),
+    )
+    .map((entry) => entry.date)
+    .sort();
+  const payload = {
+    kind: 'clearday-partner-dates',
+    year,
+    label: `Shared ${year} time off`,
+    dates,
+  };
+  triggerDownload(
+    `clearday-dates-${year}.json`,
+    JSON.stringify(payload, null, 2),
+    'application/json;charset=utf-8',
+  );
+}
+
+export function parsePartnerDatesJson(rawText: string, fallbackYear: number): PartnerOverlay | null {
+  try {
+    const parsed = JSON.parse(rawText) as {
+      kind?: string;
+      year?: unknown;
+      label?: unknown;
+      dates?: unknown;
+      plan?: Record<string, { type?: string }>;
+    };
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+
+    let rawDates: string[] = [];
+    if (Array.isArray(parsed.dates)) {
+      rawDates = parsed.dates.filter((d): d is string => typeof d === 'string' && Boolean(parseDate(d)));
+    } else if (parsed.plan && typeof parsed.plan === 'object') {
+      // Also allow overlaying directly from a full ClearDay backup JSON (extracting only vacation/closure dates)
+      rawDates = Object.entries(parsed.plan)
+        .filter(([, entry]) => entry?.type === 'vacation' || entry?.type === 'closure')
+        .map(([date]) => date)
+        .filter((d) => Boolean(parseDate(d)));
+    }
+
+    const uniqueDates = [...new Set(rawDates)].sort();
+    if (uniqueDates.length === 0) return null;
+
+    const inferredYear =
+      typeof parsed.year === 'number' && parsed.year >= 2020 && parsed.year <= 2100
+        ? parsed.year
+        : Number(uniqueDates[0].slice(0, 4)) || fallbackYear;
+    const label =
+      typeof parsed.label === 'string' && parsed.label.trim()
+        ? parsed.label.trim().slice(0, 40)
+        : `Partner (${inferredYear})`;
+    return { label, year: inferredYear, dates: uniqueDates };
+  } catch {
+    return null;
+  }
 }
 
 function parseIcsDateValue(raw: string): { date: string; time: string | null } | null {

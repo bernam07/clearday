@@ -1,6 +1,7 @@
 import { DestroyRef, Injectable, computed, effect, inject, signal } from '@angular/core';
 import {
   AppSettings,
+  ApprovalStatus,
   CalendarCategory,
   CalendarCell,
   CalendarEvent,
@@ -8,16 +9,21 @@ import {
   DEFAULT_ALLOWANCE,
   DEFAULT_CATEGORIES,
   DEFAULT_VACATION_YEAR,
+  DayPortion,
   HolidayOptions,
   LEGACY_STORAGE_KEYS,
   MunicipalHoliday,
+  PLAN_TYPE_LABELS,
+  PartnerOverlay,
   PlanType,
   PlannedDay,
   RecurrenceScope,
   STORAGE_KEY,
   StoredData,
   ThemeMode,
+  VacationScenario,
   YearAllowance,
+  dayWeight,
   defaultCategories,
   normalizeAllowance,
   normalizeAllowancesByYear,
@@ -46,6 +52,7 @@ import {
   groupPlannedBlocks,
   holidaysForYear,
   makeBridgeSuggestions,
+  schoolBreakDatesForYear,
 } from '../utils/holidays.utils';
 import { eventOccurrencesForDate } from '../utils/recurrence.utils';
 import { BatchSyncOperations, FirebaseService } from './firebase.service';
@@ -59,10 +66,18 @@ export interface VacationMonthViewModel {
     outside: boolean;
     weekend: boolean;
     holidayName: string | null;
+    isSchoolBreak: boolean;
+    isPartnerOff: boolean;
     canPlan: boolean;
     entry: PlannedDay | null;
     ariaLabel: string;
   }>;
+}
+
+export interface VacationWorkConflict {
+  date: string;
+  title: string;
+  eventId: string;
 }
 
 export interface ConfirmPrompt {
@@ -94,6 +109,7 @@ export interface GlobalSearchResult {
 
 const LOCAL_MODE_KEY = 'clearday-local-mode';
 const COLOR_SCHEME_KEY = 'color-scheme';
+const SCENARIOS_STORAGE_KEY = 'clearday-scenarios-v1';
 
 @Injectable({ providedIn: 'root' })
 export class PlannerStoreService {
@@ -108,11 +124,17 @@ export class PlannerStoreService {
   readonly vacationYear = signal(DEFAULT_VACATION_YEAR);
   readonly theme = signal<ThemeMode>(this.readStoredColorScheme());
   readonly includeCarnival = signal(false);
+  readonly includeAzores = signal(false);
+  readonly includeMadeira = signal(false);
+  readonly showSchoolBreaks = signal(false);
   readonly municipalHoliday = signal<MunicipalHoliday | null>(null);
 
   readonly activeTab = signal<'calendar' | 'vacations'>('calendar');
   readonly calendarView = signal<'month' | 'week' | 'agenda'>('month');
   readonly planMode = signal<PlanType>('vacation');
+  readonly planPortion = signal<DayPortion>('full');
+  readonly scenarios = signal<VacationScenario[]>(this.readStoredScenarios());
+  readonly partnerOverlay = signal<PartnerOverlay | null>(null);
   readonly selectedDate = signal(localDateKey(new Date()));
   readonly visibleMonth = signal(monthStart(localDateKey(new Date())));
   readonly searchQuery = signal('');
@@ -134,6 +156,8 @@ export class PlannerStoreService {
 
   readonly holidayOptions = computed<HolidayOptions>(() => ({
     includeCarnival: this.includeCarnival(),
+    includeAzores: this.includeAzores(),
+    includeMadeira: this.includeMadeira(),
     municipalHoliday: this.municipalHoliday(),
   }));
 
@@ -345,11 +369,21 @@ export class PlannerStoreService {
   });
 
   readonly vacationAllowance = computed(() => this.currentYearAllowance().vacation);
+  readonly carryoverAllowance = computed(() => this.currentYearAllowance().carryover ?? 0);
+  readonly totalVacationAllowance = computed(
+    () => this.vacationAllowance() + this.carryoverAllowance(),
+  );
   readonly closureAllowance = computed(() => this.currentYearAllowance().closure);
 
   readonly yearHolidays = computed(() =>
     holidaysForYear(this.vacationYear(), this.holidayOptions()),
   );
+
+  readonly schoolBreakDates = computed(() =>
+    this.showSchoolBreaks() ? schoolBreakDatesForYear(this.vacationYear()) : new Set<string>(),
+  );
+
+  readonly partnerDateSet = computed(() => new Set(this.partnerOverlay()?.dates ?? []));
 
   readonly holidayList = computed(() =>
     Object.entries(this.yearHolidays()).sort(([a], [b]) => a.localeCompare(b)),
@@ -367,8 +401,29 @@ export class PlannerStoreService {
     groupPlannedBlocks(this.vacationYear(), this.plan(), this.holidayOptions()),
   );
 
-  readonly vacationUsed = computed(
-    () => this.plannedEntries().filter((entry) => entry.type === 'vacation').length,
+  readonly vacationUsed = computed(() =>
+    this.plannedEntries()
+      .filter((entry) => entry.type === 'vacation')
+      .reduce((sum, entry) => sum + dayWeight(entry), 0),
+  );
+
+  readonly carryoverUsed = computed(() => {
+    const cap = this.carryoverAllowance();
+    if (cap <= 0) return 0;
+    const year = this.vacationYear();
+    const aprCutoff = `${year}-04-30`;
+    const earlyUsed = this.plannedEntries()
+      .filter((entry) => entry.type === 'vacation' && entry.date <= aprCutoff)
+      .reduce((sum, entry) => sum + dayWeight(entry), 0);
+    return Math.min(cap, earlyUsed);
+  });
+
+  readonly carryoverRemaining = computed(() =>
+    Math.max(0, this.carryoverAllowance() - this.carryoverUsed()),
+  );
+
+  readonly hasTenDayStretch = computed(() =>
+    this.plannedBlocks().some((block) => block.type === 'vacation' && block.workdays >= 10),
   );
 
   readonly unapprovedVacationCount = computed(
@@ -380,12 +435,14 @@ export class PlannerStoreService {
     () => this.plannedEntries().filter((entry) => entry.type === 'closure').length,
   );
 
-  readonly vacationRemaining = computed(() => this.vacationAllowance() - this.vacationUsed());
+  readonly vacationRemaining = computed(
+    () => this.totalVacationAllowance() - this.vacationUsed(),
+  );
   readonly closureRemaining = computed(() => this.closureAllowance() - this.closureUsed());
 
   readonly vacationProgress = computed(() =>
-    this.vacationAllowance()
-      ? Math.min(100, (this.vacationUsed() / this.vacationAllowance()) * 100)
+    this.totalVacationAllowance()
+      ? Math.min(100, (this.vacationUsed() / this.totalVacationAllowance()) * 100)
       : this.vacationUsed() > 0
         ? 100
         : 0,
@@ -399,6 +456,43 @@ export class PlannerStoreService {
         : 0,
   );
 
+  readonly vacationWorkConflicts = computed<VacationWorkConflict[]>(() => {
+    const offDates = new Set(
+      this.plannedEntries()
+        .filter((e) => e.type === 'vacation' || e.type === 'closure')
+        .map((e) => e.date),
+    );
+    if (offDates.size === 0) return [];
+    const conflicts: VacationWorkConflict[] = [];
+    const seen = new Set<string>();
+    const userEvents = this.events().filter((e) => !e.isHoliday && !e.sourcePlanDate);
+    for (const date of [...offDates].sort()) {
+      for (const ev of userEvents) {
+        const occs = eventOccurrencesForDate(ev, date);
+        if (occs.length > 0) {
+          const key = `${date}::${ev.id}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            conflicts.push({ date, title: ev.title, eventId: ev.id });
+          }
+        }
+      }
+    }
+    return conflicts.slice(0, 12);
+  });
+
+  readonly sharedPartnerOverlapDates = computed(() => {
+    const partnerDates = this.partnerDateSet();
+    if (partnerDates.size === 0) return [];
+    return this.plannedEntries()
+      .filter((e) => (e.type === 'vacation' || e.type === 'closure') && partnerDates.has(e.date))
+      .map((e) => e.date);
+  });
+
+  readonly scenariosForActiveYear = computed(() =>
+    this.scenarios().filter((s) => s.year === this.vacationYear()),
+  );
+
   readonly bridgeSuggestions = computed(() =>
     makeBridgeSuggestions(this.vacationYear(), this.plan(), this.holidayOptions()),
   );
@@ -406,6 +500,8 @@ export class PlannerStoreService {
   readonly vacationCalendarMonths = computed<VacationMonthViewModel[]>(() => {
     const year = this.vacationYear();
     const holidays = this.yearHolidays();
+    const schoolBreaks = this.schoolBreakDates();
+    const partnerDates = this.partnerDateSet();
     const planMap = this.plan();
 
     return Array.from({ length: 12 }, (_, month) => {
@@ -419,6 +515,8 @@ export class PlannerStoreService {
             outside: true,
             weekend: false,
             holidayName: null,
+            isSchoolBreak: false,
+            isPartnerOff: false,
             canPlan: false,
             entry: null,
             ariaLabel: '',
@@ -426,13 +524,27 @@ export class PlannerStoreService {
         }
         const weekend = isWeekendDate(cell.date);
         const holidayName = holidays[cell.date] ?? null;
+        const isSchoolBreak = schoolBreaks.has(cell.date);
+        const isPartnerOff = partnerDates.has(cell.date);
         const entry = planMap[cell.date] ?? null;
         const parsed = parseDate(cell.date);
         const baseLabel = parsed ? LONG_DATE_FORMAT.format(parsed) : cell.date;
+        const portionTag =
+          entry?.type === 'vacation' && entry.portion && entry.portion !== 'full'
+            ? ` (${entry.portion.toUpperCase()})`
+            : '';
+        const statusTag =
+          entry?.type === 'vacation'
+            ? entry.approved
+              ? ' (approved)'
+              : entry.status === 'requested'
+                ? ' (requested)'
+                : ''
+            : '';
         const suffix = holidayName
           ? `, holiday: ${holidayName}`
           : entry
-            ? `, ${entry.type === 'vacation' ? 'vacation' : 'office closure'}${entry.approved ? ' (approved)' : ''}`
+            ? `, ${PLAN_TYPE_LABELS[entry.type].toLowerCase()}${portionTag}${statusTag}`
             : '';
         return {
           date: cell.date,
@@ -440,6 +552,8 @@ export class PlannerStoreService {
           outside: false,
           weekend,
           holidayName,
+          isSchoolBreak,
+          isPartnerOff,
           canPlan: !weekend && !holidayName,
           entry,
           ariaLabel: `${baseLabel}${suffix}`,
@@ -646,7 +760,12 @@ export class PlannerStoreService {
     this.allowancesByYear.set({});
     this.vacationYear.set(DEFAULT_VACATION_YEAR);
     this.includeCarnival.set(false);
+    this.includeAzores.set(false);
+    this.includeMadeira.set(false);
+    this.showSchoolBreaks.set(false);
     this.municipalHoliday.set(null);
+    this.partnerOverlay.set(null);
+    this.scenarios.set([]);
     this.searchQuery.set('');
     this.lastClickedPlanDate.set(null);
     this.saveError.set(false);
@@ -655,6 +774,7 @@ export class PlannerStoreService {
     try {
       localStorage.removeItem(STORAGE_KEY);
       localStorage.removeItem(LOCAL_MODE_KEY);
+      localStorage.removeItem(SCENARIOS_STORAGE_KEY);
       for (const key of LEGACY_STORAGE_KEYS) {
         localStorage.removeItem(key);
       }
@@ -691,6 +811,21 @@ export class PlannerStoreService {
 
   setIncludeCarnival(include: boolean): void {
     this.includeCarnival.set(include);
+    this.persistSettings();
+  }
+
+  setIncludeAzores(include: boolean): void {
+    this.includeAzores.set(include);
+    this.persistSettings();
+  }
+
+  setIncludeMadeira(include: boolean): void {
+    this.includeMadeira.set(include);
+    this.persistSettings();
+  }
+
+  setShowSchoolBreaks(show: boolean): void {
+    this.showSchoolBreaks.set(show);
     this.persistSettings();
   }
 
@@ -1115,7 +1250,7 @@ export class PlannerStoreService {
     this.persistSettings();
   }
 
-  setAllowance(type: PlanType, rawValue: string): void {
+  setAllowance(type: 'vacation' | 'closure', rawValue: string): void {
     const max = type === 'vacation' ? 60 : 30;
     const allowance = normalizeAllowance(rawValue, 0, max);
     const yearKey = String(this.vacationYear());
@@ -1126,8 +1261,25 @@ export class PlannerStoreService {
     this.persistSettings();
   }
 
+  setCarryoverAllowance(rawValue: string): void {
+    const carryover = normalizeAllowance(rawValue, 0, 30);
+    const yearKey = String(this.vacationYear());
+    const current = this.allowancesByYear()[yearKey] ?? { ...DEFAULT_ALLOWANCE };
+    const updated: YearAllowance = { ...current, carryover };
+    this.allowancesByYear.update((map) => ({ ...map, [yearKey]: updated }));
+    this.dismissNotice();
+    this.persistSettings();
+  }
+
   choosePlanMode(mode: PlanType): void {
     this.planMode.set(mode);
+    if (mode !== 'vacation') {
+      this.planPortion.set('full');
+    }
+  }
+
+  choosePlanPortion(portion: DayPortion): void {
+    this.planPortion.set(portion);
   }
 
   canPlanDate(date: string): boolean {
@@ -1152,49 +1304,67 @@ export class PlannerStoreService {
 
     this.lastClickedPlanDate.set(date);
     const mode = this.planMode();
+    const portion = mode === 'vacation' ? this.planPortion() : 'full';
     const entries = this.plan();
     const existing = entries[date];
 
-    if (existing?.type === mode) {
+    if (existing?.type === mode && (existing.portion ?? 'full') === portion) {
       this.removePlannedDates([date]);
       return;
     }
 
-    if (existing && existing.type === 'vacation' && existing.approved && mode === 'closure') {
+    if (existing && existing.type === 'vacation' && existing.approved && mode !== 'vacation') {
       const label = SHORT_DATE_FORMAT.format(parseDate(date)!);
+      const targetLabel = PLAN_TYPE_LABELS[mode].toLowerCase();
       this.pendingConfirm.set({
         title: `Replace approved vacation on ${label}?`,
-        message:
-          'Switching this day to office closure will remove its approved vacation status and update the synced calendar event.',
-        confirmLabel: 'Switch to office closure',
-        onConfirm: () => this.commitPlannedDay(date, mode),
+        message: `Switching this day to ${targetLabel} will remove its approved vacation status and update the synced calendar event.`,
+        confirmLabel: `Switch to ${targetLabel}`,
+        onConfirm: () => this.commitPlannedDay(date, mode, portion),
       });
       return;
     }
 
-    this.commitPlannedDay(date, mode);
+    this.commitPlannedDay(date, mode, portion);
   }
 
-  private commitPlannedDay(date: string, mode: PlanType): void {
+  private commitPlannedDay(date: string, mode: PlanType, portion: DayPortion = 'full'): void {
     const entries = this.plan();
     const existing = entries[date];
-    const used = Object.values(entries).filter(
-      (entry) => entry.date.startsWith(`${this.vacationYear()}-`) && entry.type === mode,
-    ).length;
-    const allowance = mode === 'vacation' ? this.vacationAllowance() : this.closureAllowance();
-    if (used >= allowance) {
-      this.showNotice(
-        `All ${allowance} ${mode === 'vacation' ? 'vacation' : 'office closure'} days for ${this.vacationYear()} are used. Increase your allowance or remove another day.`,
-        'warning',
-      );
-      return;
+    const effectivePortion: DayPortion = mode === 'vacation' ? portion : 'full';
+    const nextWeight = dayWeight({ type: mode, portion: effectivePortion });
+
+    if (mode === 'vacation') {
+      const existingVacWeight = existing?.type === 'vacation' ? dayWeight(existing) : 0;
+      const usedExcludingThis = this.vacationUsed() - existingVacWeight;
+      const allowance = this.totalVacationAllowance();
+      if (usedExcludingThis + nextWeight > allowance) {
+        this.showNotice(
+          `All ${allowance} vacation days for ${this.vacationYear()} are used. Increase your limit or carryover, or remove another day.`,
+          'warning',
+        );
+        return;
+      }
+    } else if (mode === 'closure') {
+      const existingClosure = existing?.type === 'closure' ? 1 : 0;
+      const usedExcludingThis = this.closureUsed() - existingClosure;
+      const allowance = this.closureAllowance();
+      if (usedExcludingThis + 1 > allowance) {
+        this.showNotice(
+          `All ${allowance} office closure days for ${this.vacationYear()} are used. Increase your allowance or remove another day.`,
+          'warning',
+        );
+        return;
+      }
     }
 
     const newDay: PlannedDay = {
       date,
       year: Number(date.slice(0, 4)),
       type: mode,
-      approved: false,
+      portion: effectivePortion,
+      status: existing?.type === 'vacation' && mode === 'vacation' ? (existing.status ?? (existing.approved ? 'approved' : 'draft')) : 'draft',
+      approved: existing?.type === 'vacation' && mode === 'vacation' ? existing.approved : false,
       note: existing?.note ?? '',
       updatedAt: new Date().toISOString(),
     };
@@ -1229,9 +1399,11 @@ export class PlannerStoreService {
   toggleApproval(date: string): void {
     const entry = this.plan()[date];
     if (!entry || entry.type !== 'vacation') return;
+    const nextApproved = !entry.approved;
     const updated: PlannedDay = {
       ...entry,
-      approved: !entry.approved,
+      approved: nextApproved,
+      status: nextApproved ? 'approved' : 'draft',
       updatedAt: new Date().toISOString(),
     };
     this.plan.set({ ...this.plan(), [date]: updated });
@@ -1243,6 +1415,42 @@ export class PlannerStoreService {
     });
   }
 
+  setApprovalStatus(date: string, status: ApprovalStatus): void {
+    const entry = this.plan()[date];
+    if (!entry || entry.type !== 'vacation') return;
+    const updated: PlannedDay = {
+      ...entry,
+      status,
+      approved: status === 'approved',
+      updatedAt: new Date().toISOString(),
+    };
+    this.plan.set({ ...this.plan(), [date]: updated });
+    const syncedOps = this.syncPlanToCalendarEvents();
+    this.persistLocal();
+    this.syncCloudBatch({
+      upsertPlannedDays: [updated],
+      ...syncedOps,
+    });
+  }
+
+  markDatesRequested(dates: string[]): void {
+    const now = new Date().toISOString();
+    const updatedDays: PlannedDay[] = [];
+    const nextPlan = { ...this.plan() };
+    for (const date of dates) {
+      const entry = nextPlan[date];
+      if (entry && entry.type === 'vacation' && !entry.approved && entry.status !== 'requested') {
+        const updated: PlannedDay = { ...entry, status: 'requested', approved: false, updatedAt: now };
+        nextPlan[date] = updated;
+        updatedDays.push(updated);
+      }
+    }
+    if (updatedDays.length === 0) return;
+    this.plan.set(nextPlan);
+    this.persistLocal();
+    this.syncCloudBatch({ upsertPlannedDays: updatedDays });
+  }
+
   approveDates(dates: string[]): void {
     const now = new Date().toISOString();
     const updatedDays: PlannedDay[] = [];
@@ -1251,7 +1459,12 @@ export class PlannerStoreService {
     for (const date of dates) {
       const entry = nextPlan[date];
       if (entry && entry.type === 'vacation' && !entry.approved) {
-        const updated: PlannedDay = { ...entry, approved: true, updatedAt: now };
+        const updated: PlannedDay = {
+          ...entry,
+          approved: true,
+          status: 'approved',
+          updatedAt: now,
+        };
         nextPlan[date] = updated;
         updatedDays.push(updated);
       }
@@ -1265,6 +1478,133 @@ export class PlannerStoreService {
       upsertPlannedDays: updatedDays,
       ...syncedOps,
     });
+  }
+
+  buildManagerRequestText(lang: 'pt' | 'en' = 'pt', onlyUnapproved = true): string {
+    const year = this.vacationYear();
+    const blocks = this.plannedBlocks().filter(
+      (b) => b.type === 'vacation' && (!onlyUnapproved || !b.allApproved),
+    );
+    if (blocks.length === 0) {
+      return lang === 'pt'
+        ? `Sem férias ${onlyUnapproved ? 'por aprovar' : 'marcadas'} em ${year}.`
+        : `No ${onlyUnapproved ? 'unapproved' : 'scheduled'} vacation days in ${year}.`;
+    }
+    const fmt = (d: string) => SHORT_DATE_FORMAT.format(parseDate(d)!);
+    const totalWorkdays = blocks.reduce((sum, b) => sum + b.workdays, 0);
+    const lines = blocks.map((b) => {
+      const range = b.startDate === b.endDate ? fmt(b.startDate) : `${fmt(b.startDate)} – ${fmt(b.endDate)}`;
+      if (lang === 'pt') {
+        return `• ${range} (${b.workdays} ${b.workdays === 1 ? 'dia útil' : 'dias úteis'} → ${b.totalDaysOff} dias seguidos; regresso ${fmt(b.returnDate)})`;
+      }
+      return `• ${range} (${b.workdays} ${b.workdays === 1 ? 'workday' : 'workdays'} → ${b.totalDaysOff} days off; back ${fmt(b.returnDate)})`;
+    });
+
+    if (lang === 'pt') {
+      return [
+        `Olá! Segue o pedido de férias para ${year}:`,
+        '',
+        ...lines,
+        '',
+        `Total pedido: ${totalWorkdays} dias úteis (saldo restante: ${Math.max(0, this.vacationRemaining())} dias).`,
+      ].join('\n');
+    }
+    return [
+      `Hi! Here is my vacation request for ${year}:`,
+      '',
+      ...lines,
+      '',
+      `Total requested: ${totalWorkdays} workdays (remaining balance: ${Math.max(0, this.vacationRemaining())} days).`,
+    ].join('\n');
+  }
+
+  buildOutOfOfficeText(lang: 'pt' | 'en' = 'pt'): string {
+    const today = localDateKey(new Date());
+    const vacBlocks = this.plannedBlocks().filter((b) => b.type === 'vacation');
+    const target =
+      vacBlocks.find((b) => b.allApproved && b.endDate >= today) ??
+      vacBlocks.find((b) => b.endDate >= today) ??
+      vacBlocks[0];
+    if (!target) {
+      return lang === 'pt'
+        ? 'Marca primeiro um período de férias para gerar a mensagem Out of Office.'
+        : 'Schedule a vacation stretch first to generate an Out-of-Office message.';
+    }
+    const fmt = (d: string) => LONG_DATE_FORMAT.format(parseDate(d)!);
+    if (lang === 'pt') {
+      return `Obrigado pelo teu contacto. Encontro-me de férias de ${fmt(target.startDate)} a ${fmt(target.endDate)}, com acesso limitado ao email. Regresso na ${fmt(target.returnDate)} e responderei assim que possível.`;
+    }
+    return `Thank you for your message. I am out of office on vacation from ${fmt(target.startDate)} through ${fmt(target.endDate)} with limited access to email. I will return on ${fmt(target.returnDate)} and reply as soon as possible.`;
+  }
+
+  saveCurrentAsScenario(rawName: string): void {
+    const year = this.vacationYear();
+    const name = rawName.trim().slice(0, 28) || `Plan ${this.scenariosForActiveYear().length + 1}`;
+    const yearPlan: Record<string, PlannedDay> = {};
+    for (const [date, entry] of Object.entries(this.plan())) {
+      if (date.startsWith(`${year}-`)) {
+        yearPlan[date] = { ...entry };
+      }
+    }
+    const scenario: VacationScenario = {
+      id: crypto.randomUUID(),
+      name,
+      year,
+      plan: yearPlan,
+      savedAt: new Date().toISOString(),
+    };
+    const next = [scenario, ...this.scenarios().filter((s) => !(s.year === year && s.name === name))].slice(0, 12);
+    this.scenarios.set(next);
+    this.persistScenarios(next);
+    this.showNotice(`Saved scenario "${name}" for ${year}.`, 'success');
+  }
+
+  loadScenario(id: string): void {
+    const target = this.scenarios().find((s) => s.id === id);
+    if (!target) return;
+    const prefix = `${target.year}-`;
+    const previousYearDates: string[] = [];
+    const nextPlan: Record<string, PlannedDay> = {};
+    for (const [date, entry] of Object.entries(this.plan())) {
+      if (date.startsWith(prefix)) {
+        previousYearDates.push(date);
+      } else {
+        nextPlan[date] = entry;
+      }
+    }
+    const normalized = normalizePlan(target.plan, this.holidayOptions());
+    const upserts = Object.values(normalized);
+    for (const entry of upserts) {
+      nextPlan[entry.date] = entry;
+    }
+    const nextSet = new Set(upserts.map((e) => e.date));
+    this.plan.set(nextPlan);
+    const syncedOps = this.syncPlanToCalendarEvents();
+    this.persistLocal();
+    this.syncCloudBatch({
+      upsertPlannedDays: upserts,
+      deletePlannedDates: previousYearDates.filter((d) => !nextSet.has(d)),
+      ...syncedOps,
+    });
+    this.showNotice(`Loaded scenario "${target.name}".`, 'success');
+  }
+
+  deleteScenario(id: string): void {
+    const next = this.scenarios().filter((s) => s.id !== id);
+    this.scenarios.set(next);
+    this.persistScenarios(next);
+  }
+
+  setPartnerOverlay(overlay: PartnerOverlay): void {
+    this.partnerOverlay.set(overlay);
+    this.showNotice(
+      `Loaded partner overlay "${overlay.label}" (${overlay.dates.length} days).`,
+      'success',
+    );
+  }
+
+  clearPartnerOverlay(): void {
+    this.partnerOverlay.set(null);
   }
 
   approveAllVacations(): void {
@@ -1348,6 +1688,9 @@ export class PlannerStoreService {
       hiddenCategoryIds: this.hiddenCategoryIds(),
       theme: this.theme(),
       includeCarnival: this.includeCarnival(),
+      includeAzores: this.includeAzores(),
+      includeMadeira: this.includeMadeira(),
+      showSchoolBreaks: this.showSchoolBreaks(),
       municipalHoliday: this.municipalHoliday(),
     };
   }
@@ -1386,19 +1729,33 @@ export class PlannerStoreService {
 
   private planMultipleDates(dates: string[], mode: PlanType): void {
     const entries = this.plan();
-    const toAdd = dates.filter((d) => entries[d]?.type !== mode);
+    const portion: DayPortion = mode === 'vacation' ? this.planPortion() : 'full';
+    const toAdd = dates.filter((d) => entries[d]?.type !== mode || (entries[d]?.portion ?? 'full') !== portion);
     if (toAdd.length === 0) return;
 
-    const used = Object.values(entries).filter(
-      (entry) => entry.date.startsWith(`${this.vacationYear()}-`) && entry.type === mode,
-    ).length;
-    const allowance = mode === 'vacation' ? this.vacationAllowance() : this.closureAllowance();
-    if (used + toAdd.length > allowance) {
-      this.showNotice(
-        `Selecting ${toAdd.length} days exceeds your ${allowance}-day ${mode === 'vacation' ? 'vacation' : 'office closure'} allowance for ${this.vacationYear()}.`,
-        'warning',
-      );
-      return;
+    if (mode === 'vacation') {
+      const addWeight = toAdd.reduce((sum, d) => {
+        const existingW = entries[d]?.type === 'vacation' ? dayWeight(entries[d]) : 0;
+        return sum + (dayWeight({ type: 'vacation', portion }) - existingW);
+      }, 0);
+      const allowance = this.totalVacationAllowance();
+      if (this.vacationUsed() + addWeight > allowance) {
+        this.showNotice(
+          `Selecting ${toAdd.length} days exceeds your ${allowance}-day vacation allowance for ${this.vacationYear()}.`,
+          'warning',
+        );
+        return;
+      }
+    } else if (mode === 'closure') {
+      const newClosures = toAdd.filter((d) => entries[d]?.type !== 'closure').length;
+      const allowance = this.closureAllowance();
+      if (this.closureUsed() + newClosures > allowance) {
+        this.showNotice(
+          `Selecting ${newClosures} days exceeds your ${allowance}-day office closure allowance for ${this.vacationYear()}.`,
+          'warning',
+        );
+        return;
+      }
     }
 
     const now = new Date().toISOString();
@@ -1409,6 +1766,8 @@ export class PlannerStoreService {
         date,
         year: Number(date.slice(0, 4)),
         type: mode,
+        portion,
+        status: 'draft',
         approved: false,
         note: entries[date]?.note ?? '',
         updatedAt: now,
@@ -1497,9 +1856,15 @@ export class PlannerStoreService {
         continue;
       }
       const desiredCategoryId = planEntry.type === 'vacation' ? 'vacation' : 'closure';
+      const isHalfAm = planEntry.type === 'vacation' && planEntry.portion === 'am';
+      const isHalfPm = planEntry.type === 'vacation' && planEntry.portion === 'pm';
+      const desiredAllDay = !isHalfAm && !isHalfPm;
+      const desiredStart = isHalfAm ? '09:00' : isHalfPm ? '14:00' : '';
+      const desiredDuration = desiredAllDay ? 0 : 240;
+      const portionSuffix = isHalfAm ? ' (AM)' : isHalfPm ? ' (PM)' : '';
       const rawLabel =
         planEntry.note ||
-        (planEntry.type === 'vacation' ? 'Vacation' : 'Office closure');
+        `${planEntry.type === 'vacation' ? 'Vacation' : 'Office closure'}${portionSuffix}`;
       const desiredTitle = rawLabel.slice(0, 80);
       const desiredNotes = planEntry.note.length > 80 ? planEntry.note : '';
       const changed =
@@ -1507,7 +1872,9 @@ export class PlannerStoreService {
         event.title !== desiredTitle ||
         event.notes !== desiredNotes ||
         event.date !== planEntry.date ||
-        !event.allDay;
+        event.allDay !== desiredAllDay ||
+        event.start !== desiredStart ||
+        event.duration !== desiredDuration;
 
       const updated: CalendarEvent = changed
         ? {
@@ -1516,9 +1883,9 @@ export class PlannerStoreService {
             categoryId: desiredCategoryId,
             title: desiredTitle,
             notes: desiredNotes,
-            allDay: true,
-            start: '',
-            duration: 0,
+            allDay: desiredAllDay,
+            start: desiredStart,
+            duration: desiredDuration,
             updatedAt: now,
           }
         : event;
@@ -1529,9 +1896,13 @@ export class PlannerStoreService {
     }
 
     for (const [date, planEntry] of activeSyncedDays.entries()) {
+      const isHalfAm = planEntry.type === 'vacation' && planEntry.portion === 'am';
+      const isHalfPm = planEntry.type === 'vacation' && planEntry.portion === 'pm';
+      const desiredAllDay = !isHalfAm && !isHalfPm;
+      const portionSuffix = isHalfAm ? ' (AM)' : isHalfPm ? ' (PM)' : '';
       const rawLabel =
         planEntry.note ||
-        (planEntry.type === 'vacation' ? 'Vacation' : 'Office closure');
+        `${planEntry.type === 'vacation' ? 'Vacation' : 'Office closure'}${portionSuffix}`;
       const created: CalendarEvent = {
         id:
           planEntry.type === 'vacation'
@@ -1540,9 +1911,9 @@ export class PlannerStoreService {
         title: rawLabel.slice(0, 80),
         date,
         categoryId: planEntry.type === 'vacation' ? 'vacation' : 'closure',
-        allDay: true,
-        start: '',
-        duration: 0,
+        allDay: desiredAllDay,
+        start: isHalfAm ? '09:00' : isHalfPm ? '14:00' : '',
+        duration: desiredAllDay ? 0 : 240,
         notes: planEntry.note.length > 80 ? planEntry.note : '',
         repeat: 'none',
         repeatUntil: null,
@@ -1622,6 +1993,15 @@ export class PlannerStoreService {
           if (typeof remoteSettings.includeCarnival === 'boolean') {
             this.includeCarnival.set(remoteSettings.includeCarnival);
           }
+          if (typeof remoteSettings.includeAzores === 'boolean') {
+            this.includeAzores.set(remoteSettings.includeAzores);
+          }
+          if (typeof remoteSettings.includeMadeira === 'boolean') {
+            this.includeMadeira.set(remoteSettings.includeMadeira);
+          }
+          if (typeof remoteSettings.showSchoolBreaks === 'boolean') {
+            this.showSchoolBreaks.set(remoteSettings.showSchoolBreaks);
+          }
           if (remoteSettings.municipalHoliday !== undefined) {
             this.municipalHoliday.set(normalizeMunicipalHoliday(remoteSettings.municipalHoliday));
           }
@@ -1677,6 +2057,9 @@ export class PlannerStoreService {
       hiddenCategoryIds: this.hiddenCategoryIds(),
       theme: this.theme(),
       includeCarnival: this.includeCarnival(),
+      includeAzores: this.includeAzores(),
+      includeMadeira: this.includeMadeira(),
+      showSchoolBreaks: this.showSchoolBreaks(),
       municipalHoliday: this.municipalHoliday(),
       updatedAt: new Date().toISOString(),
     };
@@ -1764,6 +2147,9 @@ export class PlannerStoreService {
       this.theme.set(normalizeTheme(saved.theme));
     }
     this.includeCarnival.set(saved.includeCarnival === true);
+    this.includeAzores.set(saved.includeAzores === true);
+    this.includeMadeira.set(saved.includeMadeira === true);
+    this.showSchoolBreaks.set(saved.showSchoolBreaks === true);
     this.municipalHoliday.set(normalizeMunicipalHoliday(saved.municipalHoliday));
     this.categories.set(normalizeCategories(saved.categories));
     this.hiddenCategoryIds.set(
@@ -1800,6 +2186,25 @@ export class PlannerStoreService {
       return localStorage.getItem(LOCAL_MODE_KEY) === '1';
     } catch {
       return false;
+    }
+  }
+
+  private readStoredScenarios(): VacationScenario[] {
+    try {
+      const raw = localStorage.getItem(SCENARIOS_STORAGE_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as VacationScenario[]).slice(0, 12) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private persistScenarios(list: VacationScenario[]): void {
+    try {
+      localStorage.setItem(SCENARIOS_STORAGE_KEY, JSON.stringify(list));
+    } catch {
+      // ignore
     }
   }
 

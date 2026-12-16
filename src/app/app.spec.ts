@@ -3,7 +3,12 @@ import { App } from './app';
 import { DEFAULT_CATEGORIES, normalizeEvents } from './core/models/calendar.models';
 import { FirebaseService } from './core/services/firebase.service';
 import { PlannerStoreService } from './core/services/planner-store.service';
-import { buildCalendarIcs, parseCalendarIcs } from './core/utils/export.utils';
+import {
+  buildCalendarIcs,
+  buildOutOfOfficeIcs,
+  parseCalendarIcs,
+  parsePartnerDatesJson,
+} from './core/utils/export.utils';
 import { eventOccurrencesForDate } from './core/utils/recurrence.utils';
 import { WEEK_HOUR_HEIGHT, layoutDayTimedEvents } from './core/utils/week-layout.utils';
 
@@ -811,5 +816,93 @@ describe('App', () => {
     store.runNoticeAction();
     expect(store.events()).toHaveLength(1);
     expect(store.events()[0].exdates ?? []).not.toContain('2027-04-12');
+  });
+
+  it('tracks carryover balance (consumed Jan-Apr), half-days (0.5), and non-deductible layers', () => {
+    const store = TestBed.inject(PlannerStoreService);
+    store.setVacationYear(2027);
+    store.setCarryoverAllowance('3');
+    expect(store.totalVacationAllowance()).toBe(25);
+    expect(store.carryoverRemaining()).toBe(3);
+
+    // Schedule 1 full day in Jan + 0.5 PM day in Jan
+    store.togglePlannedDate('2027-01-04');
+    store.choosePlanPortion('pm');
+    store.togglePlannedDate('2027-01-05');
+    expect(store.vacationUsed()).toBe(1.5);
+    expect(store.carryoverUsed()).toBe(1.5);
+    expect(store.carryoverRemaining()).toBe(1.5);
+    expect(store.vacationRemaining()).toBe(23.5);
+
+    // Approve the PM half-day and verify timed 14:00-18:00 sync
+    store.toggleApproval('2027-01-05');
+    const syncedHalf = store.events().find((e) => e.sourcePlanDate === '2027-01-05');
+    expect(syncedHalf?.allDay).toBe(false);
+    expect(syncedHalf?.start).toBe('14:00');
+    expect(syncedHalf?.duration).toBe(240);
+
+    // Non-deductible Remote day should NOT consume vacation or closure balance
+    store.choosePlanMode('remote');
+    store.togglePlannedDate('2027-01-06');
+    expect(store.vacationUsed()).toBe(1.5);
+    expect(store.closureUsed()).toBe(0);
+  });
+
+  it('detects 10-workday stretch rule, work conflicts, regional holidays, HR kit, scenarios, and partner overlay', () => {
+    const store = TestBed.inject(PlannerStoreService);
+    store.setVacationYear(2027);
+    store.setIncludeAzores(true);
+    store.setIncludeMadeira(true);
+    expect(store.holidayCount()).toBe(15);
+
+    // Add a calendar event that will conflict with planned vacation
+    store.saveEvent({
+      id: 'work-review',
+      title: 'Quarterly review',
+      date: '2027-08-02',
+      categoryId: 'work',
+      allDay: false,
+      start: '11:00',
+      duration: 60,
+      notes: '',
+      repeat: 'none',
+    });
+
+    // Book 10 consecutive workdays (Aug 2 - Aug 13, 2027)
+    const dates = [
+      '2027-08-02', '2027-08-03', '2027-08-04', '2027-08-05', '2027-08-06',
+      '2027-08-09', '2027-08-10', '2027-08-11', '2027-08-12', '2027-08-13',
+    ];
+    for (const d of dates) store.togglePlannedDate(d);
+
+    expect(store.hasTenDayStretch()).toBe(true);
+    expect(store.vacationWorkConflicts().some((c) => c.title === 'Quarterly review')).toBe(true);
+
+    const ptRequest = store.buildManagerRequestText('pt', true);
+    expect(ptRequest).toContain('10 dias úteis');
+    const oooPt = store.buildOutOfOfficeText('pt');
+    expect(oooPt).toContain('Regresso');
+
+    // Approve and build OOO ICS
+    store.approveAllVacations();
+    const oooIcs = buildOutOfOfficeIcs(Object.values(store.plan()), 2027);
+    expect(oooIcs).toContain('X-MICROSOFT-CDO-BUSYSTATUS:OOF');
+
+    // Scenarios save & reload
+    store.saveCurrentAsScenario('Summer plan');
+    expect(store.scenariosForActiveYear()).toHaveLength(1);
+    store.removePlannedDate('2027-08-02');
+    expect(store.vacationUsed()).toBe(9);
+    store.loadScenario(store.scenariosForActiveYear()[0].id);
+    expect(store.vacationUsed()).toBe(10);
+
+    // Partner overlay
+    const overlay = parsePartnerDatesJson(
+      JSON.stringify({ year: 2027, label: 'Ana', dates: ['2027-08-02', '2027-08-03'] }),
+      2027,
+    );
+    expect(overlay).not.toBeNull();
+    store.setPartnerOverlay(overlay!);
+    expect(store.sharedPartnerOverlapDates()).toEqual(['2027-08-02', '2027-08-03']);
   });
 });

@@ -289,6 +289,9 @@ export class FirebaseService {
       theme: settings.theme,
       municipalHoliday: settings.municipalHoliday ?? null,
       includeCarnival: settings.includeCarnival,
+      includeAzores: settings.includeAzores === true,
+      includeMadeira: settings.includeMadeira === true,
+      showSchoolBreaks: settings.showSchoolBreaks === true,
       updatedAt: settings.updatedAt || new Date().toISOString(),
     };
   }
@@ -318,11 +321,24 @@ export class FirebaseService {
   }
 
   private serializePlannedDay(day: PlannedDay): Record<string, unknown> {
+    const isVacation = day.type === 'vacation';
+    const approved = isVacation && (day.approved || day.status === 'approved');
+    const portion =
+      isVacation && (day.portion === 'am' || day.portion === 'pm') ? day.portion : 'full';
+    const status = !isVacation
+      ? 'draft'
+      : approved
+        ? 'approved'
+        : day.status === 'requested'
+          ? 'requested'
+          : 'draft';
     return {
       date: day.date,
       year: day.year,
       type: day.type,
-      approved: day.type === 'vacation' && day.approved,
+      portion,
+      status,
+      approved,
       note: day.note ?? '',
       updatedAt: day.updatedAt || new Date().toISOString(),
     };

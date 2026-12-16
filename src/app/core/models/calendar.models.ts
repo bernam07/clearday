@@ -17,7 +17,34 @@ export const REMINDER_OPTIONS = [
 export type RepeatRule = 'none' | 'daily' | 'weekly' | 'monthly' | 'yearly';
 export type RecurrenceScope = 'single' | 'following' | 'all';
 export type ThemeMode = 'dark' | 'light' | 'system';
-export type PlanType = 'vacation' | 'closure';
+export type PlanType = 'vacation' | 'closure' | 'remote' | 'training' | 'travel' | 'leave';
+export type DayPortion = 'full' | 'am' | 'pm';
+export type ApprovalStatus = 'draft' | 'requested' | 'approved';
+
+export const VALID_PLAN_TYPES: readonly PlanType[] = [
+  'vacation',
+  'closure',
+  'remote',
+  'training',
+  'travel',
+  'leave',
+] as const;
+
+export const PLAN_TYPE_LABELS: Record<PlanType, string> = {
+  vacation: 'Vacation',
+  closure: 'Office closure',
+  remote: 'Remote',
+  training: 'Training',
+  travel: 'Work trip',
+  leave: 'Other leave',
+};
+
+export function dayWeight(entry: Pick<PlannedDay, 'type' | 'portion'>): number {
+  if (entry.type === 'vacation' && (entry.portion === 'am' || entry.portion === 'pm')) {
+    return 0.5;
+  }
+  return 1;
+}
 
 export interface CalendarCategory {
   id: string;
@@ -65,12 +92,16 @@ export interface BridgeSuggestion {
   holidayDate: string;
   leaveDates: string[];
   daysOff: number;
+  ratio: number;
+  isMultiHoliday?: boolean;
 }
 
 export interface PlannedDay {
   date: string;
   year: number;
   type: PlanType;
+  portion?: DayPortion;
+  status?: ApprovalStatus;
   approved: boolean;
   note: string;
   updatedAt?: string;
@@ -79,6 +110,7 @@ export interface PlannedDay {
 export interface YearAllowance {
   vacation: number;
   closure: number;
+  carryover?: number;
 }
 
 export interface MunicipalHoliday {
@@ -89,6 +121,8 @@ export interface MunicipalHoliday {
 
 export interface HolidayOptions {
   includeCarnival: boolean;
+  includeAzores?: boolean;
+  includeMadeira?: boolean;
   municipalHoliday: MunicipalHoliday | null;
 }
 
@@ -99,6 +133,9 @@ export interface AppSettings {
   hiddenCategoryIds: string[];
   theme: ThemeMode;
   includeCarnival: boolean;
+  includeAzores?: boolean;
+  includeMadeira?: boolean;
+  showSchoolBreaks?: boolean;
   municipalHoliday: MunicipalHoliday | null;
   updatedAt: string;
 }
@@ -114,6 +151,9 @@ export interface StoredData {
   hiddenCategoryIds: string[];
   theme?: ThemeMode;
   includeCarnival?: boolean;
+  includeAzores?: boolean;
+  includeMadeira?: boolean;
+  showSchoolBreaks?: boolean;
   municipalHoliday?: MunicipalHoliday | null;
 }
 
@@ -140,16 +180,33 @@ export interface EventDraft {
 export interface PlannedBlock {
   startDate: string;
   endDate: string;
+  returnDate: string;
   workdays: number;
   totalDaysOff: number;
   dates: string[];
   type: PlanType;
   allApproved: boolean;
+  allRequested: boolean;
+}
+
+export interface VacationScenario {
+  id: string;
+  name: string;
+  year: number;
+  plan: Record<string, PlannedDay>;
+  savedAt: string;
+}
+
+export interface PartnerOverlay {
+  label: string;
+  year: number;
+  dates: string[];
 }
 
 export const DEFAULT_ALLOWANCE: YearAllowance = {
   vacation: 22,
   closure: 5,
+  carryover: 0,
 };
 
 export const DEFAULT_CATEGORIES: CalendarCategory[] = [
@@ -216,6 +273,7 @@ export function normalizeAllowancesByYear(
       result[yearKey] = {
         vacation: normalizeAllowance(entry.vacation, DEFAULT_ALLOWANCE.vacation, 60),
         closure: normalizeAllowance(entry.closure, DEFAULT_ALLOWANCE.closure, 30),
+        carryover: normalizeAllowance(entry.carryover, 0, 30),
       };
     }
   }
@@ -226,6 +284,7 @@ export function normalizeAllowancesByYear(
     result[String(fallbackYear)] = {
       vacation: normalizeAllowance(legacyVacation, DEFAULT_ALLOWANCE.vacation, 60),
       closure: normalizeAllowance(legacyClosure, DEFAULT_ALLOWANCE.closure, 30),
+      carryover: 0,
     };
   }
   return result;
@@ -304,12 +363,28 @@ export function normalizePlan(
       typeof value === 'string' ? { type: value, approved: false, note: '' } : value;
     if (!entry || typeof entry !== 'object') continue;
     const candidate = entry as Partial<PlannedDay>;
-    if (candidate.type !== 'vacation' && candidate.type !== 'closure') continue;
+    if (!candidate.type || !VALID_PLAN_TYPES.includes(candidate.type)) continue;
+    const isVacation = candidate.type === 'vacation';
+    const portion: DayPortion =
+      isVacation && (candidate.portion === 'am' || candidate.portion === 'pm')
+        ? candidate.portion
+        : 'full';
+    const approved = isVacation && (candidate.approved === true || candidate.status === 'approved');
+    const status: ApprovalStatus = !isVacation
+      ? 'draft'
+      : approved
+        ? 'approved'
+        : candidate.status === 'requested'
+          ? 'requested'
+          : 'draft';
+
     result[date] = {
       date,
       year: parsed.getFullYear(),
       type: candidate.type,
-      approved: candidate.type === 'vacation' && candidate.approved === true,
+      portion,
+      status,
+      approved,
       note: typeof candidate.note === 'string' ? candidate.note.trim().slice(0, 120) : '',
       ...(isValidIsoTimestamp(candidate.updatedAt) ? { updatedAt: candidate.updatedAt } : {}),
     };
