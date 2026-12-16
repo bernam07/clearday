@@ -2543,6 +2543,7 @@ dialog.confirm-dialog {
 
   .search-field input {
     width: 100%;
+    font-size: 16px;
   }
 
   .calendar-layout {
@@ -2633,6 +2634,13 @@ dialog.confirm-dialog {
     min-height: 76px;
     font-size: 16px;
     resize: none;
+  }
+
+  .year-picker select,
+  .ledger-limit-control input,
+  .planned-note-input,
+  .category-editor-row input[type="text"] {
+    font-size: 16px;
   }
 
   .dialog-form > .dialog-heading {

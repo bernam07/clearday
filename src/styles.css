@@ -13,6 +13,7 @@ html {
   width: 100%;
   overflow-x: hidden;
   overscroll-behavior-x: none;
+  touch-action: pan-y;
   background-color: var(--canvas);
 }
 
@@ -23,6 +24,7 @@ body {
   width: 100%;
   overflow-x: hidden;
   overscroll-behavior-x: none;
+  touch-action: pan-y;
   background-color: var(--canvas);
   color: var(--ink);
   font-family: var(--font-sans);

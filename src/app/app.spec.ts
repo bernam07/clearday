@@ -599,4 +599,19 @@ describe('App', () => {
     expect(ics).toContain('RRULE:FREQ=DAILY;UNTIL=20270605');
     expect(ics).not.toContain('UNTIL=20270605T');
   });
+
+  it('prevents keyboard and ctrl+wheel zoom shortcuts', () => {
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+
+    const keyZoomIn = new KeyboardEvent('keydown', { key: '+', ctrlKey: true, cancelable: true });
+    window.dispatchEvent(keyZoomIn);
+    expect(keyZoomIn.defaultPrevented).toBe(true);
+
+    const wheelZoom = new WheelEvent('wheel', { deltaY: -100, ctrlKey: true, cancelable: true });
+    window.dispatchEvent(wheelZoom);
+    expect(wheelZoom.defaultPrevented).toBe(true);
+
+    fixture.destroy();
+  });
 });

@@ -68,7 +68,27 @@ export class App {
   };
 
   constructor() {
+    const preventPinchWheel = (event: WheelEvent): void => {
+      if (event.ctrlKey || event.metaKey) {
+        event.preventDefault();
+      }
+    };
+    const preventMultiTouchZoom = (event: TouchEvent): void => {
+      if (event.touches.length > 1) {
+        event.preventDefault();
+      }
+    };
+    const preventSafariGesture = (event: Event): void => {
+      event.preventDefault();
+    };
+
     window.addEventListener('beforeinstallprompt', this.beforeInstallPrompt);
+    window.addEventListener('wheel', preventPinchWheel, { passive: false });
+    document.addEventListener('touchmove', preventMultiTouchZoom, { passive: false });
+    document.addEventListener('gesturestart', preventSafariGesture, { passive: false });
+    document.addEventListener('gesturechange', preventSafariGesture, { passive: false });
+    document.addEventListener('gestureend', preventSafariGesture, { passive: false });
+
     const checkSwUpdate = (): void => {
       if (this.swUpdate?.isEnabled) {
         void this.swUpdate.checkForUpdate().catch(() => {});
@@ -90,6 +110,11 @@ export class App {
     document.addEventListener('visibilitychange', onVisibilityChange);
     this.destroyRef.onDestroy(() => {
       window.removeEventListener('beforeinstallprompt', this.beforeInstallPrompt);
+      window.removeEventListener('wheel', preventPinchWheel);
+      document.removeEventListener('touchmove', preventMultiTouchZoom);
+      document.removeEventListener('gesturestart', preventSafariGesture);
+      document.removeEventListener('gesturechange', preventSafariGesture);
+      document.removeEventListener('gestureend', preventSafariGesture);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       swSub?.unsubscribe();
     });
@@ -97,6 +122,14 @@ export class App {
 
   @HostListener('window:keydown', ['$event'])
   protected handleKeyboardShortcut(event: KeyboardEvent): void {
+    if (
+      (event.ctrlKey || event.metaKey) &&
+      (['+', '-', '=', '_', '0'].includes(event.key) ||
+        ['Equal', 'Minus', 'NumpadAdd', 'NumpadSubtract', 'Digit0', 'Numpad0'].includes(event.code))
+    ) {
+      event.preventDefault();
+      return;
+    }
     if (this.store.isCheckingAuth() || this.store.showAuthGate()) return;
     const target = event.target as HTMLElement | null;
     if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) {
