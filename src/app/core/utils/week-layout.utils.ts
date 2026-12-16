@@ -33,14 +33,21 @@ export function layoutDayTimedEvents(
   occurrences: CalendarEventOccurrence[],
   hourHeight = WEEK_HOUR_HEIGHT,
   startHour = 0,
+  endHour = 24,
 ): PositionedWeekEvent[] {
+  const windowStart = startHour * 60;
+  const windowEnd = endHour * 60;
+
   const timed = occurrences
     .filter((occ) => !occ.allDay && occ.displayDuration > 0 && occ.displayStart)
     .map((event) => {
-      const startMinutes = timeToMinutes(event.displayStart);
-      const endMinutes = Math.min(24 * 60, startMinutes + event.displayDuration);
-      return { event, startMinutes, endMinutes: Math.max(startMinutes + 1, endMinutes) };
+      const rawStart = timeToMinutes(event.displayStart);
+      const rawEnd = Math.min(24 * 60, rawStart + event.displayDuration);
+      const startMinutes = Math.max(windowStart, rawStart);
+      const endMinutes = Math.min(windowEnd, Math.max(rawStart + 1, rawEnd));
+      return { event, startMinutes, endMinutes };
     })
+    .filter((item) => item.endMinutes > item.startMinutes)
     .sort((a, b) => a.startMinutes - b.startMinutes || b.endMinutes - a.endMinutes);
 
   if (timed.length === 0) return [];

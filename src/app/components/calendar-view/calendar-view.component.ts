@@ -531,7 +531,7 @@ export class CalendarViewComponent {
   protected readonly hourHeight = WEEK_HOUR_HEIGHT;
 
   private readonly nowMinutes = signal(this.currentMinutesOfDay());
-  protected readonly showFullDay = signal(false);
+  protected readonly fullDayOverride = signal<boolean | null>(null);
 
   readonly newEvent = output<{ date: string; start?: string }>();
   readonly editEvent = output<CalendarEvent>();
@@ -552,7 +552,7 @@ export class CalendarViewComponent {
   });
 
   protected readonly effectiveFullDay = computed(
-    () => this.showFullDay() || this.hasOffHoursWeekEvent(),
+    () => this.fullDayOverride() ?? this.hasOffHoursWeekEvent(),
   );
 
   protected readonly visibleStartHour = computed(() =>
@@ -588,10 +588,11 @@ export class CalendarViewComponent {
     const todayKey = localDateKey(new Date());
     const selected = this.store.selectedDate();
     const startHour = this.visibleStartHour();
+    const endHour = this.visibleEndHour();
     return this.store.weekCells().map((cell, index) => {
       const dayEvents = this.store.eventsForDate(cell.date);
       const allDayEvents = dayEvents.filter((event) => event.allDay);
-      const timedEvents = layoutDayTimedEvents(dayEvents, this.hourHeight, startHour);
+      const timedEvents = layoutDayTimedEvents(dayEvents, this.hourHeight, startHour, endHour);
       return {
         date: cell.date,
         day: cell.day,
@@ -620,7 +621,7 @@ export class CalendarViewComponent {
   }
 
   protected toggleFullDayHours(): void {
-    this.showFullDay.update((current) => !current);
+    this.fullDayOverride.set(!this.effectiveFullDay());
   }
 
   protected isToday(date: string): boolean {

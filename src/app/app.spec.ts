@@ -614,4 +614,43 @@ describe('App', () => {
 
     fixture.destroy();
   });
+
+  it('toggles week view between 24h and workday hours even when off-hours events exist', () => {
+    const today = dateKey(new Date());
+    const store = TestBed.inject(PlannerStoreService);
+    store.saveEvent({
+      id: 'late-night',
+      title: 'Late flight',
+      date: today,
+      categoryId: 'personal',
+      allDay: false,
+      start: '23:00',
+      duration: 60,
+      notes: '',
+      repeat: 'none',
+    });
+
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    const compiled = fixture.nativeElement as HTMLElement;
+
+    compiled.querySelector<HTMLButtonElement>('.view-switcher button:nth-child(2)')?.click();
+    fixture.detectChanges();
+
+    const toggle = compiled.querySelector<HTMLButtonElement>('.week-hours-toggle');
+    expect(toggle?.textContent?.trim()).toBe('24h');
+    expect(compiled.querySelectorAll('.week-time-label')).toHaveLength(24);
+
+    toggle?.click();
+    fixture.detectChanges();
+
+    expect(toggle?.textContent?.trim()).toBe('Day');
+    expect(compiled.querySelectorAll('.week-time-label')).toHaveLength(15);
+
+    toggle?.click();
+    fixture.detectChanges();
+
+    expect(toggle?.textContent?.trim()).toBe('24h');
+    expect(compiled.querySelectorAll('.week-time-label')).toHaveLength(24);
+  });
 });
