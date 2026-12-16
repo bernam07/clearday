@@ -56,7 +56,10 @@ interface WeekColumnViewModel {
 
         <div class="calendar-controls">
           <div class="search-field" [class.has-query]="!!store.searchQuery().trim()">
-            <span class="search-icon" aria-hidden="true">⌕</span>
+            <svg class="search-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <circle cx="7" cy="7" r="4.75" stroke="currentColor" stroke-width="1.6" />
+              <path d="M10.8 10.8L14 14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+            </svg>
             <input
               type="search"
               placeholder="Search events"
@@ -106,31 +109,36 @@ interface WeekColumnViewModel {
             </button>
           </div>
 
-          <button
-            id="today-button"
-            class="today-button"
-            type="button"
-            (click)="store.goToToday()"
-          >
-            Today
-          </button>
-
-          <div class="month-navigation" aria-label="Navigate calendar">
+          <div class="period-nav month-navigation" aria-label="Navigate calendar">
             <button
               id="previous-month"
+              class="period-step"
               type="button"
               [attr.aria-label]="store.calendarView() === 'week' ? 'Previous week' : 'Previous month'"
               (click)="store.previousPeriod()"
             >
-              ‹
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M9.75 3.75L5.5 8l4.25 4.25" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
+            <button
+              id="today-button"
+              class="today-button"
+              type="button"
+              (click)="store.goToToday()"
+            >
+              Today
             </button>
             <button
               id="next-month"
+              class="period-step"
               type="button"
               [attr.aria-label]="store.calendarView() === 'week' ? 'Next week' : 'Next month'"
               (click)="store.nextPeriod()"
             >
-              ›
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M6.25 3.75L10.5 8l-4.25 4.25" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
             </button>
           </div>
 
@@ -139,7 +147,10 @@ interface WeekColumnViewModel {
             type="button"
             (click)="newEvent.emit({ date: store.selectedDate() })"
           >
-            <span aria-hidden="true">＋</span> New event
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M8 2.5v11M2.5 8h11" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+            </svg>
+            New event
           </button>
         </div>
       </div>
@@ -489,6 +500,7 @@ interface WeekColumnViewModel {
               @for (category of store.categories(); track category.id) {
                 <label
                   class="calendar-category"
+                  [style.--category-color]="category.color"
                   [class.is-hidden]="!store.isCategoryVisible(category.id)"
                 >
                   <input
@@ -498,7 +510,7 @@ interface WeekColumnViewModel {
                     [name]="'visibility-' + category.id"
                     [attr.aria-label]="'Show ' + category.name"
                   />
-                  <i class="category-dot" [style.--category-color]="category.color"></i>
+                  <i class="category-dot"></i>
                   <span>{{ category.name }}</span>
                 </label>
               }
